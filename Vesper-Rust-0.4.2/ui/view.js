@@ -19,7 +19,7 @@ const wall=i=>i===2?(prefs.custom?`https://local.vesper.invalid/custom.${prefs.c
 const action=k=>$('[data-act="'+k+'"]');
 $$('.brand').forEach(x=>x.innerHTML=logo);
 function theme(){
- body.dataset.theme=prefs.theme;body.dataset.wall=prefs.wallpaper;
+ body.dataset.theme=prefs.theme;body.dataset.wall=prefs.wallpaper;body.dataset.bar=prefs.topbar??0;
  body.classList.toggle('off',!prefs.transitions||!prefs.motion);
  body.style.setProperty('--accent',prefs.accent);
  let [r,g,b]=prefs.accent.slice(1).match(/../g).map(v=>parseInt(v,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
@@ -178,7 +178,7 @@ window.onresize=()=>{fit();if(ready)scene()};
 
 const sections=['Appearance','Home','Animations','Tabs','Privacy & Security','Keyboard shortcuts'];
 const names=['e790','e80f','e768','e8fd','e83d','e765'];
-const terms=['browser theme light black white dark graphite accent color colour background wallpaper custom image gif png jpg mist eclipse','search engine google bing duckduckgo clock time date edit shortcuts notes','enable animations individual effects character GIF playback snow shooting stars weather interface transitions','speed performance preload restore startup sleep memory saver discard freeze pinned exceptions always active sites background tabs tray minutes never','privacy security https only ssl adblock ads trackers tracking prevention encrypt profile dpapi history memory windows hello lock pin camera microphone geolocation location notifications downloads','keyboard hotkeys keys shortcuts'];
+const terms=['browser theme light black white dark graphite top bar style glass compact single row connected minimal accent color colour background wallpaper custom image gif png jpg mist eclipse','search engine google bing duckduckgo clock time date edit shortcuts notes','enable animations individual effects character GIF playback snow shooting stars weather interface transitions','speed performance preload restore startup sleep memory saver discard freeze pinned exceptions always active sites background tabs tray minutes never','privacy security https only ssl adblock ads trackers tracking prevention encrypt profile dpapi history memory windows hello lock pin camera microphone geolocation location notifications downloads','keyboard hotkeys keys shortcuts'];
 const hotkeys=[['New tab','Ctrl + T'],['Close tab','Ctrl + W / Ctrl + F4'],['Reopen closed tab','Ctrl + Shift + T'],['Next or previous tab','Ctrl + Tab / Ctrl + Shift + Tab'],['Select by number','Ctrl + 1 … 9'],['Address bar','Ctrl + L / Alt + D / F6'],['History','Ctrl + H'],['Downloads','Ctrl + J'],['Bookmark this page','Ctrl + D'],['Bookmarks','Ctrl + Shift + O'],['Reload','Ctrl + R / F5'],['Reload without cache','Ctrl + Shift + R'],['Zoom','Ctrl + plus, minus, 0'],['Back or forward','Alt + ← / Alt + →'],['Home','Alt + Home'],['Full screen','F11'],['Settings','Ctrl + ,'],['Close window','Alt + F4']];
 const palette=['#C0CCDE','#AC9AFF','#F3A1C2','#FF976F','#F3C65F','#69CEAE','#6DB5FF'];
 const html=(el,txt)=>{el.innerHTML=txt};
@@ -201,6 +201,7 @@ function page(transition=true){
     const mini=[['#1d1f24','#555861'],['#000','#333336'],['#f9fafd','#b8c0d4']];
     const pick=(k,i)=>prefs[k]===i?' picked':'';
     box.innerHTML=card('Browser theme','<div class="choices">'+['Graphite','Black','Light'].map((name,i)=>`<button class="choice theme${pick('theme',i)}" data-pref="theme" data-val="${i}"><div class="mini" style="--mini:${mini[i][0]};--bar:${mini[i][1]}"></div>${name}</button>`).join('')+'</div>')+
+    card('Top bar style',choices('topbar',['Glass','Compact','Connected','Minimal'],[0,1,2,3])+info('Glass: floating centered bar · Compact: single row · Connected: joined active tab · Minimal: slim monochrome with version badge.'))+
     card('Accent color','<div class="choices">'+palette.map(c=>`<button class="color${pick('accent',c)}" style="background:${c}" title="${c}" data-pref="accent" data-val="${c}"></button>`).join('')+`<div id="hex"><input value="${prefs.accent}" maxlength="7" aria-label="Hex color"><button id="hexApply" title="Apply color">&#xe73e;</button></div></div>`)+
     card('','<div class="row" style="margin:-6px 0 6px"><h3>New tab wallpaper</h3>'+opt('pick','Choose file…')+'</div><div class="choices">'+walls.map((n,i)=>`<button class="choice wall${pick('wallpaper',i)}" data-pref="wallpaper" data-val="${i}">${wall(i)?'<img alt="" src="'+wall(i)+'">':glyph('e710')}<span>${n}</span></button>`).join('')+'</div>');
     let input=$('#hex input');
@@ -306,6 +307,7 @@ document.addEventListener('click',e=>{
  else if(d.site!==undefined)send('exception',d.site,0,{remove:true});
  else if(d.open!==undefined)send('go',library[panel][+d.open].url);
  else if(d.remove!==undefined)send('remove',library[panel][+d.remove].url);
+ else if(d.act==='shield'){category=4;send('settings')}
  else if(d.act&&!['saveLink','deleteLink','cancel'].includes(d.act))send(d.act);
 });
 document.onauxclick=e=>{

@@ -4,17 +4,19 @@
 <title>Vesper Rust</title><style>/*STYLE*/</style></head>
 <body>
 <div id="frame">
+<div id="topbar">
 <header id="caption">
 <button data-act="home" class="brand" title="Home"></button>
 <div id="strip"></div>
-<button data-act="add" title="New tab   Ctrl+T">&#xe710;</button><div id="drag"></div>
+<button data-act="add" title="New tab   Ctrl+T">&#xe710;</button><div id="drag"></div><span id="verpill">0.4.3</span>
 <button data-act="min" title="Minimize">&#xe921;</button><button data-act="max" title="Maximize"></button><button data-act="exit" title="Close">&#xe8bb;</button>
 </header>
 <nav>
 <button data-act="back" title="Back   Alt+Left">&#xe72b;</button><button data-act="forward" title="Forward   Alt+Right">&#xe72a;</button><button data-act="reload" title="Reload   F5"></button><button data-act="home" title="Home   Alt+Home">&#xe80f;</button>
 <div id="pill"><i>&#xe721;</i><input id="address" maxlength="8192" autocomplete="off" spellcheck="false" placeholder="Search or enter a web address"><button data-act="bookmark" title="Bookmark this page   Ctrl+D"></button></div>
-<button data-act="downloads" title="Downloads   Ctrl+J">&#xe896;</button><button data-act="favorites" title="Bookmarks   Ctrl+Shift+O">&#xe728;</button><button data-act="history" title="History   Ctrl+H">&#xe81c;</button><button data-act="settings" title="Settings   Ctrl+,">&#xe713;</button>
+<button data-act="shield" title="Privacy &amp; Security">&#xe83d;</button><button data-act="downloads" title="Downloads   Ctrl+J">&#xe896;</button><button data-act="favorites" title="Bookmarks   Ctrl+Shift+O">&#xe728;</button><button data-act="history" title="History   Ctrl+H">&#xe81c;</button><button data-act="settings" title="Settings   Ctrl+,">&#xe713;</button>
 </nav>
+</div>
 <main>
 <div id="start">
 <div id="scene"><img id="sky" alt=""><canvas id="motion"></canvas><div id="shade"></div></div>

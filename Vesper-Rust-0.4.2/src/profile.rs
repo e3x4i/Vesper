@@ -19,6 +19,7 @@ impl Link {
 #[serde(default)]
 pub struct Options {
     pub theme: u8,
+    pub topbar: u8,
     pub accent: String,
     pub wallpaper: u8,
     pub custom: String,
@@ -52,6 +53,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             theme: 0,
+            topbar: 0,
             accent: "#C0CCDE".into(),
             wallpaper: 0,
             custom: String::new(),
@@ -76,6 +78,9 @@ impl Options {
         self.exceptions.sort();self.exceptions.dedup();
         if self.theme > 2 {
             self.theme = 0
+        }
+        if self.topbar > 3 {
+            self.topbar = 0
         }
         if self.engine > 2 {
             self.engine = 0

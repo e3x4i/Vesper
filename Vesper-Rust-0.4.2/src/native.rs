@@ -353,12 +353,17 @@ impl Window {
             );
         }
     }
-    pub unsafe fn layout(&self, shell: Option<&Shell>, page: Option<&View>, show: bool) {
+    pub unsafe fn layout(&self, shell: Option<&Shell>, page: Option<&View>, show: bool, topbar: u8) {
         let mut r = RECT::default();
         GetClientRect(self.h, &mut r);
         let active = IsWindowVisible(self.h) != 0 && IsIconic(self.h) == 0;
         let d = dpi(self.h);
-        let top = if self.full { 0 } else { (95 * d + 48) / 96 };
+        let bar_h = match topbar {
+            1 => 52,
+            3 => 80,
+            _ => 92,
+        };
+        let top = if self.full { 0 } else { (bar_h * d + 48) / 96 };
         let w = r.right.max(1);
         let h = r.bottom.max(1);
         if let Some(sh) = shell {
