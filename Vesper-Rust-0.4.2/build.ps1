@@ -19,6 +19,8 @@ if($Check -or $Bench){Build-VesperRust MeasureRust @('--features','bench')}
 if($Check){
     node --check ui\view.js
     if($LASTEXITCODE){throw 'Invalid UI script'}
+    node --check ui\eligible.js
+    if($LASTEXITCODE){throw 'Invalid eligible script'}
     cargo test --locked --release
     if($LASTEXITCODE){throw 'Unit tests failed'}
     'Release build, script syntax and Rust unit tests OK' | Set-Content .build\checks.txt

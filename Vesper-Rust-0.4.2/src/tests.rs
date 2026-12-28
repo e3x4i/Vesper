@@ -98,3 +98,65 @@ fn invalid_preferences_do_not_select_unsafe_paths() {
     assert_eq!(p.sleep, 5);
     assert_eq!(p.engine, 0);
 }
+#[test]
+fn saver_exception_hosts() {
+    for (s, expected) in [
+        ("example.org", Some("example.org")),
+        ("https://Mail.Example.org/inbox", Some("mail.example.org")),
+        ("[*.]example.org", Some("example.org")),
+        ("*.example.org", Some("example.org")),
+        ("example.org.", Some("example.org")),
+        ("localhost:8080", Some("localhost")),
+        ("", None),
+        ("a b.org", None),
+        ("user@example.org", None),
+        ("file:///C:/", None),
+        ("javascript:alert(1)", None),
+        ("*", None),
+    ] {
+        assert_eq!(saver::host(s).as_deref(), expected, "{s}");
+    }
+}
+#[test]
+fn saver_exception_matching() {
+    let list = vec!["example.org".to_string()];
+    assert!(saver::matches_site("https://example.org/a", &list));
+    assert!(saver::matches_site("https://www.example.org/", &list));
+    assert!(!saver::matches_site("https://badexample.org/", &list));
+    assert!(!saver::matches_site("https://example.org.evil.com/", &list));
+    assert!(!saver::matches_site("https://other.net/", &[]));
+    // An unparsable address is treated as an exception, so it never gets discarded.
+    assert!(saver::matches_site("not a url", &list));
+}
+#[test]
+fn saver_modes_and_old_profiles() {
+    use saver::Mode;
+    assert_eq!(Mode::Off.minutes(false), None);
+    assert_eq!(Mode::Freeze.minutes(true), None);
+    assert_eq!(Mode::Moderate.minutes(false), Some(60));
+    assert_eq!(Mode::Balanced.minutes(false), Some(30));
+    assert_eq!(Mode::Balanced.minutes(true), Some(5));
+    assert_eq!(Mode::Maximum.minutes(true), Some(1));
+    // 0.4.1 profile without the new fields.
+    let old: Profile = serde_json::from_str(
+        r#"{"prefs":{"theme":1,"sleep":15},"tabs":[{"title":"A","url":"https://example.org/"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(old.prefs.saver, Mode::Balanced);
+    assert!(old.prefs.exceptions.is_empty() && old.prefs.rings);
+    assert!(!old.tabs[0].pinned);
+    // Unknown mode keeps the rest of the profile.
+    let odd: Profile =
+        serde_json::from_str(r#"{"prefs":{"theme":2,"saver":"turbo"},"notes":"x"}"#).unwrap();
+    assert_eq!(odd.prefs.saver, Mode::Balanced);
+    assert_eq!(odd.prefs.theme, 2);
+    assert_eq!(odd.notes, "x");
+    let mut o = profile::Options {
+        exceptions: vec!["B.org".into(), "b.org".into(), "bad host".into(), "a.org".into()],
+        ..Default::default()
+    };
+    o.sanitize();
+    assert_eq!(o.exceptions, ["a.org", "b.org"]);
+    let saved = serde_json::to_string(&Mode::Maximum).unwrap();
+    assert_eq!(saved, "\"maximum\"");
+}

@@ -1,0 +1,14 @@
+# Changelog — Vesper Rust 0.4.2
+
+## Added
+- **Memory Saver (`src/saver.rs`, `ui/eligible.js`)**: closes idle background WebView2 controllers in `Moderate`, `Balanced` (default) and `Maximum` modes, with accelerated thresholds when system memory load reaches 85%.
+- **Safety checks**: fail-closed DOM probe (`ui/eligible.js`) protects unsent form input, contentEditable, active media, inaccessible iframes and `beforeunload` handlers; native checks protect pinned tabs, active downloads, camera/microphone/screen capture/notification tabs, popups/openers and non-GET document navigations.
+- **Pinned tabs**: pin/unpin via tab context menu, compact tab styling, persisted in `profile.json`.
+- **Site exceptions**: `Always keep these sites active` list in Settings → Tabs (up to 100 normalized domains, matching subdomains).
+- **Discarded tab indicator & scroll restore**: optional dashed ring on discarded tabs (`rings` preference) and automatic scroll restoration after reload.
+- **Benchmarks & tests**: added `saver` and `saver50` trials in `src/bench.rs` and `tests/memory.ps1`, plus unit tests for host normalization, exception matching and profile compatibility.
+
+## Fixed
+- Unknown `saver` mode values in `profile.json` now fall back to `Balanced` instead of resetting the whole profile.
+- Reset `unsafe_request` (non-GET) flag when a new document navigation starts.
+- Keep DOM tab order synchronized in `ui/view.js` when pinning or discarding tabs.

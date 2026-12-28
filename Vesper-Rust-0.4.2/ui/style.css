@@ -24,6 +24,8 @@ header button.brand{width:48px}header button.brand svg{width:23px}
 .tab span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1}
 .tab i,.tab img,.tab svg{flex:none;width:16px;height:16px;font-size:14px}
 .tab button{width:22px;height:22px;font-size:10px}
+.tab.pinned{width:38px;min-width:38px;flex:none;justify-content:center;padding:0}.tab.pinned span{display:none}
+.tab.discarded i,.tab.discarded img,.tab.discarded svg{opacity:.68;outline:1.5px dashed var(--muted);outline-offset:2px;border-radius:50%}
 #strip.narrow .tab{justify-content:center;padding:0}#strip.narrow .tab span,#strip.narrow .tab button{display:none}
 .spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
 nav{height:52px;padding:0 14px 0 8px;gap:0;border-bottom:1px solid color-mix(in srgb,var(--line),transparent 50%)}
@@ -93,6 +95,7 @@ h2{font-size:23px;font-weight:600;margin:0 0 16px}
 .color.picked:after{background:none;inset:4px;padding:4px}
 #hex{display:flex;margin-left:auto;background:var(--bg);border:1px solid var(--line);border-radius:9px;height:36px;padding:0 5px;font-size:12px}
 #hex input{width:76px;text-align:center}#hex button{font-size:12px}
+#hex.site{margin-left:0;width:100%;font-size:13px}#hex.site input{flex:1;width:auto;text-align:left;padding:0 8px}#hex.site button{width:30px;font-family:"Segoe MDL2 Assets"}
 .row{justify-content:space-between;min-height:44px;gap:8px}
 .row+.row{border-top:1px solid var(--line)}
 .card .row h3{margin:0}.row .option{padding:0 17px;flex:none;height:31px}

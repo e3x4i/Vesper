@@ -3,9 +3,19 @@ use windows::core::PCWSTR;
 use webview2_com::ExecuteScriptCompletedHandler;
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx,MEMORYSTATUSEX};
 
-#[derive(Clone,Copy,PartialEq,Eq,serde::Serialize,serde::Deserialize,Debug,Default)]
+#[derive(Clone,Copy,PartialEq,Eq,serde::Serialize,Debug,Default)]
 #[serde(rename_all="lowercase")]
 pub enum Mode{Off,Freeze,Moderate,#[default] Balanced,Maximum}
+// An unknown value must not invalidate the whole profile. Fall back to the default.
+impl<'de> serde::Deserialize<'de> for Mode{
+ fn deserialize<D:serde::Deserializer<'de>>(d:D)->Result<Self,D::Error>{
+    let v=serde_json::Value::deserialize(d)?;
+    Ok(match v.as_str(){
+      Some("off")=>Mode::Off,Some("freeze")=>Mode::Freeze,Some("moderate")=>Mode::Moderate,
+      Some("maximum")=>Mode::Maximum,_=>Mode::Balanced
+    })
+ }
+}
 impl Mode{
  pub fn minutes(self,pressure:bool)->Option<u64>{
     // Vesper thresholds. No attempt to predict Chromium's internal ranking.

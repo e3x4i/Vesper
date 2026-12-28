@@ -35,12 +35,16 @@ function drawTabs(){
  for(let [id] of drafts)if(!alive.has(id))drafts.delete(id);
  for(let [id] of icons)if(!alive.has(id))icons.delete(id);
  for(const el of [...strip.children])if(!alive.has(+el.dataset.id))el.remove();
- for(const t of state.tabs){
+ for(let i=0;i<state.tabs.length;i++){
+   const t=state.tabs[i];
    let x=$('#t'+t.id);
-   if(!x){x=document.createElement('div');x.id='t'+t.id;x.className='tab';x.dataset.id=t.id;x.role='tab';strip.append(x)}
-   x.classList.toggle('active',t.id===state.id);x.setAttribute('aria-selected',t.id===state.id);x.title=t.title;
+   if(!x){x=document.createElement('div');x.id='t'+t.id;x.className='tab';x.dataset.id=t.id;x.role='tab'}
+   if(strip.children[i]!==x)strip.insertBefore(x,strip.children[i]||null);
+   x.classList.toggle('active',t.id===state.id);x.setAttribute('aria-selected',t.id===state.id);
+   x.classList.toggle('pinned',!!t.pinned);x.classList.toggle('discarded',!!t.discarded&&prefs.rings!==false);
+   x.title=t.title+(t.discarded?' · Memory saved':'');
    const icon=t.failed?glyph('e7ba'):t.loading?'<i class="spin">&#xe895;</i>':t.asleep?glyph('e708'):t.mute?glyph('e74f'):t.audio?glyph('e767'):t.title==='New tab'?logo:icons.has(t.id)?`<img alt="" src="data:image/png;base64,${icons.get(t.id)}">`:glyph('e774');
-   let html=icon+`<span>${esc(t.title)}</span><button title="Close tab">&#xe711;</button>`;
+   let html=icon+`<span>${esc(t.title)}</span>`+(t.pinned?'':`<button title="Close tab">&#xe711;</button>`);
    if(x.html!==html){x.innerHTML=html;x.html=html}
  }
  fit()
@@ -157,7 +161,7 @@ window.onresize=()=>{fit();if(ready)scene()};
 
 const sections=['Appearance','Home','Animations','Tabs','Keyboard shortcuts'];
 const names=['e790','e80f','e768','e8fd','e765'];
-const terms=['browser theme light black white dark graphite accent color colour background wallpaper custom image gif png jpg mist eclipse','search engine google bing duckduckgo clock time date edit shortcuts notes','enable animations individual effects character GIF playback snow shooting stars weather interface transitions','speed performance preload restore startup sleep memory put background tabs to sleep minutes never','keyboard hotkeys keys shortcuts'];
+const terms=['browser theme light black white dark graphite accent color colour background wallpaper custom image gif png jpg mist eclipse','search engine google bing duckduckgo clock time date edit shortcuts notes','enable animations individual effects character GIF playback snow shooting stars weather interface transitions','speed performance preload restore startup sleep memory saver discard freeze pinned exceptions always active sites background tabs minutes never','keyboard hotkeys keys shortcuts'];
 const hotkeys=[['New tab','Ctrl + T'],['Close tab','Ctrl + W / Ctrl + F4'],['Reopen closed tab','Ctrl + Shift + T'],['Next or previous tab','Ctrl + Tab / Ctrl + Shift + Tab'],['Select by number','Ctrl + 1 … 9'],['Address bar','Ctrl + L / Alt + D / F6'],['History','Ctrl + H'],['Downloads','Ctrl + J'],['Bookmark this page','Ctrl + D'],['Bookmarks','Ctrl + Shift + O'],['Reload','Ctrl + R / F5'],['Reload without cache','Ctrl + Shift + R'],['Zoom','Ctrl + plus, minus, 0'],['Back or forward','Alt + ← / Alt + →'],['Home','Alt + Home'],['Full screen','F11'],['Settings','Ctrl + ,'],['Close window','Alt + F4']];
 const palette=['#C0CCDE','#AC9AFF','#F3A1C2','#FF976F','#F3C65F','#69CEAE','#6DB5FF'];
 const html=(el,txt)=>{el.innerHTML=txt};
@@ -187,7 +191,16 @@ function page(transition=true){
     input.onkeydown=e=>{if(e.key==='Enter')$('#hexApply').click()}
  }else if(category===1)box.innerHTML=card('Default search engine',choices('engine',engines))+card('On the home page',toggle('clock','Clock and date')+'<div class="choices">'+opt('links','Edit shortcuts')+opt('notes','Open notes')+'</div>');
  else if(category===2)box.innerHTML=card('',toggle('motion','Enable animations'))+card('Individual effects',toggle('character','Character and GIF playback')+toggle('weather','Snow or shooting stars')+toggle('transitions','Interface transitions'));
- else if(category===3)box.innerHTML=card('',toggle('restore','Restore tabs on startup')+toggle('preload','Preload a web tab')+info('Keeps one blank web tab ready on the home page. It is released after 45 seconds of inactivity.'))+card('Put background tabs to sleep',choices('sleep',['1 min','5 min','15 min','Never'],[1,5,15,0])+info('Sleep pauses background scripts. Audio and camera or microphone requests can keep a tab awake.'));
+ else if(category===3){
+    const modes=['off','freeze','moderate','balanced','maximum'];
+    const about={off:'Background tabs stay fully live. Only the WebView2 low-memory hint is used.',freeze:'Pauses background scripts after the chosen delay. The page stays in memory, so RAM may not drop.',moderate:'Closes the page of a tab unused for 1 hour (15 min under memory pressure). Selecting the tab reloads it.',balanced:'Closes the page of a tab unused for 30 min (5 min under memory pressure). Selecting the tab reloads it.',maximum:'Closes the page of a tab unused for 10 min (1 min under memory pressure). Selecting the tab reloads it.'};
+    const list=prefs.exceptions||[];
+    box.innerHTML=card('',toggle('restore','Restore tabs on startup')+toggle('preload','Preload a web tab')+info('Keeps one blank web tab ready on the home page. It is released after 45 seconds of inactivity.'))+
+    card('Memory saver',choices('saver',['Off','Freeze','Moderate','Balanced','Maximum'],modes)+info(about[prefs.saver]||about.balanced)+(prefs.saver==='freeze'?choices('sleep',['1 min','5 min','15 min','Never'],[1,5,15,0]):'')+info('Pinned tabs, the current tab and tabs with audio, camera, microphone, screen sharing, downloads, unsent form input or a submitted form are kept. Back and forward history of a closed page is lost.')+toggle('rings','Mark tabs whose page was closed'))+
+    card('Always keep these sites active','<div id="hex" class="site"><input id="siteInput" maxlength="253" placeholder="example.com" aria-label="Site to keep active"><button id="siteAdd" title="Add site">&#xe710;</button></div><p id="warning"></p>'+(list.length?list.map(s=>`<div class="row">${esc(s)}<button class="remove" data-site="${esc(s)}" title="Remove ${esc(s)}">&#xe711;</button></div>`).join(''):info('No sites yet. Subdomains are included.')));
+    const input=$('#siteInput'),add=()=>{if(input.value.trim())send('exception',input.value.trim())};
+    $('#siteAdd').onclick=add;input.onkeydown=e=>{if(e.key==='Enter')add()};
+ }
  else if(category===4)box.innerHTML=card('',hotkeys.map(([l,k])=>`<div class="row">${l}<kbd>${k}</kbd></div>`).join(''));
  else box.innerHTML='';
  if(transition)animate(box)
@@ -232,7 +245,7 @@ function openPanel(p){
     const t=state.tabs.find(t=>t.id===menuId);
     if(!t)return send('dismiss');
     const cmd=(k,l)=>`<button class="option" data-tab="${k}">${l}</button>`;
-    items.innerHTML=info(t.title)+cmd('duplicate','Duplicate tab')+(t.loaded?cmd('mute',t.mute?'Unmute tab':'Mute tab'):'')+(state.tabs.length>1?cmd('others','Close other tabs'):'')+cmd('remove','Close tab')
+    items.innerHTML=info(t.title)+cmd('pin',t.pinned?'Unpin tab':'Pin tab')+cmd('duplicate','Duplicate tab')+(t.loaded?cmd('mute',t.mute?'Unmute tab':'Mute tab'):'')+(state.tabs.length>1?cmd('others','Close other tabs'):'')+cmd('remove','Close tab')
  }
 }
 function dismiss(){
@@ -246,13 +259,14 @@ document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b)return;
  const d=b.dataset;
  if(d.pref){
-    let v=d.val===undefined?!prefs[d.pref]:d.pref==='accent'?d.val:+d.val;
+    let v=d.val===undefined?!prefs[d.pref]:d.pref==='accent'||d.pref==='saver'?d.val:+d.val;
     if(d.pref==='wallpaper'&&v===2&&!prefs.custom)return send('pick');
     set(d.pref,v);if(panel==='engine')send('dismiss')
  }else if(d.page!==undefined){category=+d.page;page()}
  else if(d.link!==undefined){const l=state.shortcuts[+d.link];if(l)send('go',l.url);else send('links')}
  else if(d.edit!==undefined)edit(+d.edit);
  else if(d.tab)send('tab',d.tab,menuId);
+ else if(d.site!==undefined)send('exception',d.site,0,{remove:true});
  else if(d.open!==undefined)send('go',library[panel][+d.open].url);
  else if(d.remove!==undefined)send('remove',library[panel][+d.remove].url);
  else if(d.act&&!['saveLink','deleteLink','cancel'].includes(d.act))send(d.act);
@@ -297,6 +311,8 @@ api.addEventListener('message',({data:s})=>{
  if(s.kind==='dismiss')dismiss();
  if(s.kind==='custom'){customStamp=Date.now();if(panel==='settings')page(false)}
  if(s.kind==='invalid'&&$('#warning'))$('#warning').textContent='Check the web address';
+ if(s.kind==='badSite'&&$('#siteInput')){$('#warning').textContent='Enter a site such as example.com (up to 100 sites)';$('#siteInput').select()}
+ if(s.kind==='exceptions'&&panel==='settings'&&category===3){page(false);$('#siteInput')?.focus()}
  if(s.kind==='library'){Object.assign(library,s);if($('#entries'))drawLibrary();else openPanel(library)}
  if(s.kind==='downloads'&&panel==='downloads')items.innerHTML=s.items.map(([name,status])=>'<div class="card">'+esc(name)+info(status)+'</div>').join('')+info('Press Ctrl+J on an open website to manage downloads.');
 });

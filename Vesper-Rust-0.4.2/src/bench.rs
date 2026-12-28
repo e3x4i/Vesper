@@ -93,10 +93,11 @@ impl Trial {
     unsafe fn sample(&self, a: &mut App, state: &str) -> Test<()> {
         let signal = PathBuf::from(env::var_os("VR_SIGNAL").unwrap());
         let text = format!(
-            "state={} tabs={} asleep={}",
+            "state={} tabs={} asleep={} discarded={}",
             state,
             a.tabs.len(),
-            a.tabs.iter().filter(|t| t.asleep).count()
+            a.tabs.iter().filter(|t| t.asleep).count(),
+            a.tabs.iter().filter(|t| t.saver.discarded).count()
         );
         let tmp = signal.with_extension("tmp");
         fs::write(&tmp, text).unwrap();
@@ -134,10 +135,12 @@ impl Trial {
         }
         let ms = self.load(a, 1)?;
         self.log(format!("first={ms} overall={}", elapsed()));
-        let full = matches!(
-            self.run.as_str(),
-            "normal" | "suspend" | "freeze" | "load50"
-        );
+        let saver_run = matches!(self.run.as_str(), "saver" | "saver50");
+        let full = saver_run
+            || matches!(
+                self.run.as_str(),
+                "normal" | "suspend" | "freeze" | "load50"
+            );
         if !full && self.run != "smoke" {
             return Ok(());
         }
@@ -157,7 +160,7 @@ impl Trial {
         }
         self.script(a, "document.querySelector('#draft').value='preserved';window.ticks=0;setInterval(()=>++window.ticks,200)")?;
         let mut times = Vec::new();
-        let count = if self.run == "load50" {
+        let count = if matches!(self.run.as_str(), "load50" | "saver50") {
             50
         } else if full {
             20
@@ -173,6 +176,62 @@ impl Trial {
             }
         }
         self.log(format!("next={}", times.join(",")));
+        if saver_run {
+            a.pin(1);
+            for t in &mut a.tabs {
+                t.last = Instant::now() - Duration::from_secs(3600);
+            }
+            let expected = count - 3;
+            let deadline = Instant::now();
+            while a
+                .tabs
+                .iter()
+                .filter(|t| t.saver.discarded && t.view.is_none())
+                .count()
+                < expected
+            {
+                if deadline.elapsed().as_secs() > 30 {
+                    return Err(format!(
+                        "saver discard timeout: discarded={}/{expected}",
+                        a.tabs.iter().filter(|t| t.saver.discarded).count()
+                    ));
+                }
+                a.sleep();
+                self.delay(a, 250)?;
+            }
+            // Pinned tab (index 0) and form tab (index 1) must remain live.
+            if !a.tabs[0].saver.pinned || a.tabs[0].saver.discarded || a.tabs[0].view.is_none() {
+                return Err("pinned tab was discarded".into());
+            }
+            if a.tabs[1].saver.discarded || a.tabs[1].view.is_none() {
+                return Err("form tab was discarded".into());
+            }
+            self.sample(a, "saved")?;
+            self.delay(a, 5000)?;
+            self.sample(a, "savedLater")?;
+            a.select(1);
+            if self.script(a, "document.querySelector('#draft').value")? != "\"preserved\"" {
+                return Err("form lost".into());
+            }
+            let now = Instant::now();
+            a.select(2);
+            self.wait(a, "reload discarded", |a| {
+                !a.cur().saver.discarded && !a.cur().loading && a.cur().view.is_some()
+            })?;
+            self.log(format!(
+                "discarded={expected} form=preserved pinned=kept reload={}",
+                now.elapsed().as_millis()
+            ));
+            while a.tabs.len() > 1 {
+                a.close(1);
+            }
+            self.sample(a, "backToOne")?;
+            a.command("home");
+            if !a.cur().url.is_empty() || a.cur().view.is_some() {
+                return Err("home".into());
+            }
+            return Ok(());
+        }
         let first = a.tabs[0].view.as_ref().unwrap().core.clone();
         let count_before = Rc::new(RefCell::new(None));
         let out = count_before.clone();

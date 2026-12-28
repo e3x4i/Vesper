@@ -549,7 +549,7 @@ impl App {
                     let t = &mut self.tabs[i];
                     t.loading = true;
                     t.nav = n;
-                    t.saver.committed=false; t.saver.probing=None;
+                    t.saver.committed=false; t.saver.probing=None; t.saver.unsafe_request=false;
                     self.refresh()
                 }
             }
