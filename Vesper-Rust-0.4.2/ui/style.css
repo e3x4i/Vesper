@@ -32,6 +32,7 @@ nav{height:52px;padding:0 14px 0 8px;gap:0;border-bottom:1px solid color-mix(in 
 nav button{width:36px;height:35px}
 #pill{margin:0 8px 0 10px;background:var(--tile);height:35px;flex:auto;border-radius:11px;min-width:0;border:1px solid transparent}
 #pill i{width:34px;color:var(--muted);font-size:14px}
+#pill i.sec-ok{color:#69ceae}#pill i.sec-warn{color:#f3c65f}
 #pill:focus-within,#band:focus-within,aside label:focus-within{border-color:var(--accent)}
 #address,#query,#filter{flex:1;height:100%}#pill button.saved{color:var(--accent)}
 main{position:relative;isolation:isolate;height:calc(100% - 95px);overflow:hidden}

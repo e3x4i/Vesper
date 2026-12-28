@@ -318,6 +318,20 @@ impl App {
                             }
                         }
                     }
+                    if o.hello_lock && !self.p.prefs.hello_lock && !security::verify_windows_hello(self.ui.h) {
+                        o.hello_lock = false;
+                    }
+                    if o.memory_history && !self.p.prefs.memory_history {
+                        self.p.history.clear();
+                        self.closed.clear();
+                    }
+                    let tracking_changed = o.tracking_level != self.p.prefs.tracking_level;
+                    security::sync_flags(&o);
+                    if tracking_changed {
+                        if let Some(w) = self.tabs.iter().find_map(|t| t.view.as_ref()) {
+                            web::apply_tracking_level(&w.core);
+                        }
+                    }
                     if o.theme != self.p.prefs.theme {
                         if let Some(w) = self.tabs.iter().find_map(|t| t.view.as_ref()) {
                             w.color(o.theme)

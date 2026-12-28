@@ -160,3 +160,70 @@ fn saver_modes_and_old_profiles() {
     let saved = serde_json::to_string(&Mode::Maximum).unwrap();
     assert_eq!(saved, "\"maximum\"");
 }
+#[test]
+fn security_bidi_https_filters_and_downloads() {
+    // BiDi spoofing characters must be rejected.
+    let spoof = "https://example.org/\u{202E}txt.exe";
+    assert!(security::has_bidi(spoof));
+    assert!(!web::is_site(spoof));
+    assert_eq!(web::resolve(spoof, 0, true), None);
+
+    // HTTPS-Only upgrades non-loopback HTTP, keeps loopback HTTP intact.
+    assert_eq!(
+        security::upgrade_https("http://example.org/a").as_deref(),
+        Some("https://example.org/a")
+    );
+    assert_eq!(security::upgrade_https("http://localhost:8080/a"), None);
+    assert_eq!(security::upgrade_https("http://127.0.0.1/p1"), None);
+    assert_eq!(security::upgrade_https("https://example.org/a"), None);
+
+    // AdBlock and Tracker filters match apex and subdomains without false positives.
+    security::sync_flags(&profile::Options::default());
+    assert!(security::should_block_subresource(
+        "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"
+    ));
+    assert!(security::should_block_subresource(
+        "https://www.google-analytics.com/analytics.js"
+    ));
+    assert!(!security::should_block_subresource("https://github.com/"));
+    assert!(!security::should_block_subresource(
+        "https://notgooglesyndication.com/a.js"
+    ));
+
+    // Risky executable downloads.
+    assert!(security::is_risky_download("C:\\Downloads\\setup.EXE"));
+    assert!(security::is_risky_download("https://a.test/run.ps1?v=1"));
+    assert!(!security::is_risky_download("C:\\Downloads\\photo.png"));
+    assert!(!security::is_risky_download("https://a.test/archive.zip"));
+}
+#[test]
+fn security_dpapi_profile_encryption_and_memory_history() {
+    let raw = b"secret vesper profile payload";
+    let enc = security::protect_bytes(raw).expect("DPAPI protect");
+    assert!(enc.starts_with(b"VSP1"));
+    assert_ne!(&enc[4..], raw);
+    assert_eq!(security::unprotect_bytes(&enc).as_deref(), Some(&raw[..]));
+
+    // Encrypted profile round-trip + in-memory history.
+    let root = std::env::temp_dir().join(format!(
+        "vesper-sec-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    let mut p = Profile::default();
+    p.prefs.encrypt_profile = true;
+    p.prefs.memory_history = true;
+    p.notes = "Private note".into();
+    p.history.push(Link::new("Example", "https://example.org/"));
+    p.save(&root).unwrap();
+    let on_disk = std::fs::read(root.join("profile.json")).unwrap();
+    assert!(on_disk.starts_with(b"VSP1"));
+    let loaded = Profile::load(&root).unwrap();
+    assert_eq!(loaded.notes, "Private note");
+    assert!(loaded.history.is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -4,6 +4,7 @@ use windows::core::{Interface, Result, BOOL, PCWSTR, PWSTR};
 
 pub fn is_site(s: &str) -> bool {
     s.len() <= 8192
+        && !security::has_bidi(s)
         && url::Url::parse(s).is_ok_and(|u| {
             matches!(u.scheme(), "http" | "https")
                 && u.has_host()
@@ -14,10 +15,15 @@ pub fn is_site(s: &str) -> bool {
 
 pub fn resolve(s: &str, engine: u8, search: bool) -> Option<String> {
     let s = s.trim();
-    if s.is_empty() || s.len() > 8192 || s.chars().any(char::is_control) {
+    if s.is_empty() || s.len() > 8192 || s.chars().any(char::is_control) || security::has_bidi(s) {
         return None;
     }
     if is_site(s) {
+        if security::https_only() {
+            if let Some(upgraded) = security::upgrade_https(s) {
+                return Some(upgraded);
+            }
+        }
         return Some(url::Url::parse(s).ok()?.to_string());
     }
     if s.contains("://") || s.contains('\\') {
@@ -105,6 +111,20 @@ pub unsafe fn create(e: &ICoreWebView2Environment, h: HWND, id: u64) -> Result<(
         })),
     )
 }
+pub unsafe fn apply_tracking_level(w: &ICoreWebView2) {
+    if let Ok(w13) = w.cast::<ICoreWebView2_13>() {
+        if let Ok(profile) = w13.Profile() {
+            if let Ok(p3) = profile.cast::<ICoreWebView2Profile3>() {
+                let level = match security::tracking_level() {
+                    0 => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BASIC,
+                    2 => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT,
+                    _ => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED,
+                };
+                let _ = p3.SetPreferredTrackingPreventionLevel(level);
+            }
+        }
+    }
+}
 pub struct View {
     pub controller: ICoreWebView2Controller,
     pub core: ICoreWebView2,
@@ -127,13 +147,33 @@ impl View {
         let privacy = settings.cast::<ICoreWebView2Settings4>()?;
         privacy.SetIsPasswordAutosaveEnabled(false)?;
         privacy.SetIsGeneralAutofillEnabled(false)?;
+        apply_tracking_level(&w);
         let mut token = 0;
-        // Reopening by URL cannot reproduce a POST. Keep such controllers alive.
-        w.AddWebResourceRequestedFilter(windows::core::w!("*"),COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT)?;
+        let env = w.cast::<ICoreWebView2_2>()?.Environment()?;
+        // Track non-GET document navigations (for Memory Saver) and filter ad/tracker subresources.
+        w.AddWebResourceRequestedFilter(windows::core::w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
         w.add_WebResourceRequested(&WebResourceRequestedEventHandler::create(Box::new(move|_,arg|{
             if let Some(a)=arg{
-                let mut method=PWSTR::null();a.Request()?.Method(&mut method)?;
-                if !take_pwstr(method).eq_ignore_ascii_case("GET"){send(Event::NonGet(id))}
+                let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
+                let _ = a.ResourceContext(&mut ctx);
+                let req = a.Request()?;
+                if ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT {
+                    let mut method=PWSTR::null();req.Method(&mut method)?;
+                    if !take_pwstr(method).eq_ignore_ascii_case("GET"){send(Event::NonGet(id))}
+                } else {
+                    let mut u = PWSTR::null();
+                    req.Uri(&mut u)?;
+                    if security::should_block_subresource(&take_pwstr(u)) {
+                        if let Ok(resp) = env.CreateWebResourceResponse(
+                            None,
+                            403,
+                            windows::core::w!("Blocked"),
+                            windows::core::w!(""),
+                        ) {
+                            let _ = a.SetResponse(&resp);
+                        }
+                    }
+                }
             }
             Ok(())
         })),&mut token)?;
@@ -143,6 +183,7 @@ impl View {
         if let Ok(notify)=w.cast::<ICoreWebView2_24>(){
             notify.add_NotificationReceived(&NotificationReceivedEventHandler::create(Box::new(move|_,_|{send(Event::Media(id));Ok(())})),&mut token)?;
         }
+        let nav_core = w.clone();
         w.add_NavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 if let Some(a) = args {
@@ -151,6 +192,16 @@ impl View {
                     let uri = take_pwstr(s);
                     if !is_site(&uri) {
                         a.SetCancel(true)?;
+                    } else if security::https_only() {
+                        if let Some(upgraded) = security::upgrade_https(&uri) {
+                            a.SetCancel(true)?;
+                            let u = wide(&upgraded);
+                            let _ = nav_core.Navigate(PCWSTR(u.as_ptr()));
+                            return Ok(());
+                        }
+                        let mut n = 0;
+                        a.NavigationId(&mut n)?;
+                        send(Event::Start(id, n));
                     } else {
                         let mut n = 0;
                         a.NavigationId(&mut n)?;
@@ -204,14 +255,29 @@ impl View {
                 if let Some(a) = a {
                     let mut k = COREWEBVIEW2_PERMISSION_KIND::default();
                     a.PermissionKind(&mut k)?;
+                    let deny = (k == COREWEBVIEW2_PERMISSION_KIND_CAMERA && security::block_camera())
+                        || (k == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE && security::block_mic())
+                        || (k == COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION && security::block_geo())
+                        || (k == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS && security::block_notify());
+                    if deny {
+                        a.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+                        if let Ok(a3) = a.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                            let _ = a3.SetSavesInProfile(false);
+                        }
+                        return Ok(());
+                    }
                     if k == COREWEBVIEW2_PERMISSION_KIND_CAMERA
                         || k == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+                        || k == COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION
                         || k == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS
                         || k == COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE
                     {
-                        a.cast::<ICoreWebView2PermissionRequestedEventArgs3>()?
-                            .SetSavesInProfile(false)?;
-                        send(Event::Media(id));
+                        if let Ok(a3) = a.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                            let _ = a3.SetSavesInProfile(false);
+                        }
+                        if k != COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION {
+                            send(Event::Media(id));
+                        }
                     }
                 }
                 Ok(())
@@ -231,6 +297,33 @@ impl View {
         w.cast::<ICoreWebView2_4>()?.add_DownloadStarting(
             &DownloadStartingEventHandler::create(Box::new(move |_, a| {
                 if let Some(a) = a {
+                    if security::safe_downloads() {
+                        if id != security::active_tab() {
+                            a.SetCancel(true)?;
+                            send(Event::Notice("Background download blocked by Vesper security."));
+                            return Ok(());
+                        }
+                        let mut rp = PWSTR::null();
+                        let path = if a.ResultFilePath(&mut rp).is_ok() {
+                            take_pwstr(rp)
+                        } else {
+                            String::new()
+                        };
+                        let op = a.DownloadOperation()?;
+                        let mut uri = PWSTR::null();
+                        let url_str = if op.Uri(&mut uri).is_ok() {
+                            take_pwstr(uri)
+                        } else {
+                            String::new()
+                        };
+                        if security::is_risky_download(&path) || security::is_risky_download(&url_str) {
+                            a.SetCancel(true)?;
+                            send(Event::Notice(
+                                "Risky executable download blocked. You can change this in Settings → Privacy & Security.",
+                            ));
+                            return Ok(());
+                        }
+                    }
                     let op = a.DownloadOperation()?;
                     let mut t = 0;
                     op.add_StateChanged(

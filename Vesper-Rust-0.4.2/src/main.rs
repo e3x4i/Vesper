@@ -4,6 +4,7 @@ mod actions;
 mod bench;
 mod native;
 mod profile;
+mod security;
 mod shell;
 mod saver;
 #[cfg(test)]
@@ -244,6 +245,7 @@ impl App {
     unsafe fn show(&mut self) {
         self.dismiss();
         self.tabs[self.at].saver.discarded=false;
+        security::set_active_tab(self.tabs[self.at].id);
         self.tabs[self.at].wake(self.native_sleep);
         if !self.cur().url.is_empty() && !self.cur().failed && self.cur().view.is_none() {
             self.tabs[self.at].loading = true
@@ -410,7 +412,7 @@ impl App {
                 if !t.loading || visit || t.url == url {
                     t.url = url;
                     t.title = title.chars().take(256).collect();
-                    if visit {
+                    if visit && !self.p.prefs.memory_history {
                         self.p.history.retain(|l| l.url != t.url);
                         self.p.history.insert(0, Link::new(&t.title, &t.url));
                         self.p.history.truncate(300);
@@ -469,6 +471,9 @@ impl App {
         }
     }
     unsafe fn restore_from_tray(&mut self) {
+        if self.p.prefs.hello_lock && !security::verify_windows_hello(null_mut()) {
+            return;
+        }
         self.ui.tray_remove();
         ShowWindow(self.ui.h, SW_SHOW);
         if IsIconic(self.ui.h) != 0 {
@@ -771,6 +776,10 @@ unsafe fn run() -> i32 {
         );
         return 1;
     };
+    security::sync_flags(&p.prefs);
+    if !cfg!(feature = "bench") && p.prefs.hello_lock && !security::verify_windows_hello(null_mut()) {
+        return 0;
+    }
     if web::start(&root.join("WebView")).is_err() {
         send(Event::Environment(None))
     }
@@ -789,6 +798,7 @@ unsafe fn run() -> i32 {
     }
     let at = p.selected.min(tabs.len() - 1);
     tabs[at].loading = !tabs[at].url.is_empty();
+    security::set_active_tab(tabs[at].id);
     let trial = if cfg!(feature = "bench") {
         std::env::var("VESPER_TRIAL").unwrap_or_default()
     } else {

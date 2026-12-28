@@ -10,6 +10,12 @@
 - **Startup animation (`ui/index.html`, `ui/style.css`, `ui/view.js`)**: splash logo overlay on browser launch that softly fades out (~1 s) and respects the animations/transitions setting.
 - **Standalone installer (`src/bin/setup.rs`, `ui/setup.html`)**: single-file `Vesper-Setup-0.4.2.exe` (~5.2 MiB) with two-column dark UI, folder picker, Start Menu / Desktop shortcuts, Windows startup toggle, update/uninstall flow, running-instance detection and Windows Apps & Features registration (preserving user profile on uninstall).
 - **Frameless rounded window & system tray (`src/native.rs`, `src/main.rs`, `src/profile.rs`)**: removed black side/bottom window borders (`edge = 0`), enabled Windows 11 rounded corners (`DWMWCP_ROUND`) and DWM shadow, and added minimize-to-tray on close (with `Open VESPER` / `Exit` tray menu, single-instance wake from tray, and a toggle in Settings → Tabs).
+- **Privacy & Security (`src/security.rs`, `src/web.rs`, `src/profile.rs`, `ui/view.js`)**:
+  - Windows DPAPI encryption for `profile.json` (`VSP1` format, transparent migration from plain JSON).
+  - In-memory history mode (clears history on disk and stops recording new visits).
+  - Windows Hello / Windows Security unlock prompt on startup and when restoring from the system tray.
+  - HTTPS-Only mode (upgrades non-loopback `http://` to `https://`), BiDi URL spoofing protection, and address bar security badge (HTTPS lock, custom port / HTTP warning).
+  - Separate AdBlock and Tracker blocker subresource filters (`WebResourceRequested`), WebView2 `TrackingPreventionLevel` selector (`Basic` / `Balanced` / `Strict`), background & risky executable download filter, and site permission blocks (camera, microphone, geolocation, notifications).
 
 ## Fixed
 - Unknown `saver` mode values in `profile.json` now fall back to `Balanced` instead of resetting the whole profile.

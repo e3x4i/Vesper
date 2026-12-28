@@ -35,6 +35,18 @@ pub struct Options {
     pub exceptions:Vec<String>,
     pub rings:bool,
     pub tray:bool,
+    pub encrypt_profile:bool,
+    pub memory_history:bool,
+    pub hello_lock:bool,
+    pub https_only:bool,
+    pub adblock:bool,
+    pub trackers:bool,
+    pub tracking_level:u8,
+    pub safe_downloads:bool,
+    pub block_camera:bool,
+    pub block_mic:bool,
+    pub block_geo:bool,
+    pub block_notify:bool,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -52,6 +64,9 @@ impl Default for Options {
             restore: true,
             preload: true,
             sleep: 5,saver:saver::Mode::Balanced,exceptions:vec![],rings:true,tray:true,
+            encrypt_profile:true,memory_history:false,hello_lock:false,
+            https_only:true,adblock:true,trackers:true,tracking_level:1,
+            safe_downloads:true,block_camera:false,block_mic:false,block_geo:false,block_notify:false,
         }
     }
 }
@@ -64,6 +79,9 @@ impl Options {
         }
         if self.engine > 2 {
             self.engine = 0
+        }
+        if self.tracking_level > 2 {
+            self.tracking_level = 1
         }
         if !matches!(self.sleep, 0 | 1 | 5 | 15) {
             self.sleep = 5
@@ -117,7 +135,15 @@ impl Profile {
         if !path.exists() {
             return Ok(Self::default());
         }
-        let data = fs::read(&path)?;
+        let raw = fs::read(&path)?;
+        let data = if raw.starts_with(b"VSP1") {
+            match security::unprotect_bytes(&raw) {
+                Some(plain) => plain,
+                None => Vec::new(),
+            }
+        } else {
+            raw
+        };
         let Ok(mut p) = serde_json::from_slice::<Self>(&data) else {
             let ts = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -142,13 +168,28 @@ impl Profile {
         for list in [&mut p.history, &mut p.favorites, &mut p.shortcuts] {
             list.retain(|l| web::is_site(&l.url));
         }
+        if p.prefs.memory_history {
+            p.history.clear();
+        }
         p.history.truncate(300);
         p.shortcuts.truncate(6);
         Ok(p)
     }
     pub fn save(&self, root: &std::path::Path) -> std::io::Result<()> {
         let file = root.join("profile.new");
-        fs::write(&file, serde_json::to_vec(self)?)?;
+        let json = if self.prefs.memory_history && !self.history.is_empty() {
+            let mut copy = self.clone();
+            copy.history.clear();
+            serde_json::to_vec(&copy)?
+        } else {
+            serde_json::to_vec(self)?
+        };
+        let payload = if self.prefs.encrypt_profile {
+            security::protect_bytes(&json).unwrap_or(json)
+        } else {
+            json
+        };
+        fs::write(&file, payload)?;
         fs::rename(file, root.join("profile.json"))
     }
 }

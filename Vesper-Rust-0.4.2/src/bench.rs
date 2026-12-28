@@ -121,7 +121,7 @@ impl Trial {
                 "document.querySelector('nav [data-act=settings]').click()",
             )?;
             self.delay(a, 350)?;
-            let settings=self.execute(a,true,"document.querySelector('#settings').offsetHeight>0 && document.querySelectorAll('#sections button').length===5")?;
+            let settings=self.execute(a,true,"document.querySelector('#settings').offsetHeight>0 && document.querySelectorAll('#sections button').length===6")?;
             if settings != "true" {
                 return Err("settings did not render".into());
             }

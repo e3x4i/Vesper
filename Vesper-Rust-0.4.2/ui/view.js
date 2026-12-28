@@ -56,6 +56,23 @@ function render(s){
  const home=!s.url;body.classList.toggle('full',s.full);
  $('#start').hidden=!home;$('#error').hidden=!active.failed||home;
  if(old.id!==s.id||document.activeElement!==addr||old.url!==s.url){addr.value=s.url;addr.scrollLeft=0}
+ const badge=$('#pill i');
+ if(badge){
+   if(!s.url){badge.innerHTML='&#xe721;';badge.className='';badge.title=''}
+   else{
+     try{
+       const u=new URL(s.url);
+       if(u.protocol==='https:'){
+         badge.innerHTML='&#xe72e;';
+         badge.className=u.port?'sec-warn':'sec-ok';
+         badge.title=(u.port?'HTTPS on custom port · ':'Secure connection (HTTPS) · ')+u.host;
+       }else{
+         badge.innerHTML='&#xe7ba;';badge.className='sec-warn';
+         badge.title='Not secure (HTTP) · '+u.host;
+       }
+     }catch{badge.innerHTML='&#xe721;';badge.className='';badge.title=''}
+   }
+ }
  if(old.id!==s.id||old.url!==s.url){
     if(home){query.value=drafts.get(s.id)||'';animate($('#hero'))}
     else{drafts.delete(s.id);query.value=''}
@@ -159,9 +176,9 @@ function frame(t){
 }
 window.onresize=()=>{fit();if(ready)scene()};
 
-const sections=['Appearance','Home','Animations','Tabs','Keyboard shortcuts'];
-const names=['e790','e80f','e768','e8fd','e765'];
-const terms=['browser theme light black white dark graphite accent color colour background wallpaper custom image gif png jpg mist eclipse','search engine google bing duckduckgo clock time date edit shortcuts notes','enable animations individual effects character GIF playback snow shooting stars weather interface transitions','speed performance preload restore startup sleep memory saver discard freeze pinned exceptions always active sites background tabs minutes never','keyboard hotkeys keys shortcuts'];
+const sections=['Appearance','Home','Animations','Tabs','Privacy & Security','Keyboard shortcuts'];
+const names=['e790','e80f','e768','e8fd','e83d','e765'];
+const terms=['browser theme light black white dark graphite accent color colour background wallpaper custom image gif png jpg mist eclipse','search engine google bing duckduckgo clock time date edit shortcuts notes','enable animations individual effects character GIF playback snow shooting stars weather interface transitions','speed performance preload restore startup sleep memory saver discard freeze pinned exceptions always active sites background tabs tray minutes never','privacy security https only ssl adblock ads trackers tracking prevention encrypt profile dpapi history memory windows hello lock pin camera microphone geolocation location notifications downloads','keyboard hotkeys keys shortcuts'];
 const hotkeys=[['New tab','Ctrl + T'],['Close tab','Ctrl + W / Ctrl + F4'],['Reopen closed tab','Ctrl + Shift + T'],['Next or previous tab','Ctrl + Tab / Ctrl + Shift + Tab'],['Select by number','Ctrl + 1 … 9'],['Address bar','Ctrl + L / Alt + D / F6'],['History','Ctrl + H'],['Downloads','Ctrl + J'],['Bookmark this page','Ctrl + D'],['Bookmarks','Ctrl + Shift + O'],['Reload','Ctrl + R / F5'],['Reload without cache','Ctrl + Shift + R'],['Zoom','Ctrl + plus, minus, 0'],['Back or forward','Alt + ← / Alt + →'],['Home','Alt + Home'],['Full screen','F11'],['Settings','Ctrl + ,'],['Close window','Alt + F4']];
 const palette=['#C0CCDE','#AC9AFF','#F3A1C2','#FF976F','#F3C65F','#69CEAE','#6DB5FF'];
 const html=(el,txt)=>{el.innerHTML=txt};
@@ -175,7 +192,7 @@ function set(k,v){
 }
 function page(transition=true){
  const needle=$('#filter').value.trim().toLowerCase();
- let matches=sections.map((s,i)=>[s,terms[i],i===4?hotkeys.flat().join(' '):''].join(' ').toLowerCase().includes(needle));
+ let matches=sections.map((s,i)=>[s,terms[i],i===5?hotkeys.flat().join(' '):''].join(' ').toLowerCase().includes(needle));
  if(!matches[category])category=matches.indexOf(true);
  $('#sections').innerHTML=sections.map((s,i)=>matches[i]?`<button class="${category===i?'chosen':''}" data-page="${i}">${glyph(names[i])}${s}</button>`:'').join('');
  const box=$('#options');$('h2').textContent=sections[category]||'No matching settings';
@@ -201,7 +218,27 @@ function page(transition=true){
     const input=$('#siteInput'),add=()=>{if(input.value.trim())send('exception',input.value.trim())};
     $('#siteAdd').onclick=add;input.onkeydown=e=>{if(e.key==='Enter')add()};
  }
- else if(category===4)box.innerHTML=card('',hotkeys.map(([l,k])=>`<div class="row">${l}<kbd>${k}</kbd></div>`).join(''));
+ else if(category===4){
+    box.innerHTML=
+      card('Data and access',
+        toggle('encrypt_profile','Encrypt local profile (history, bookmarks, notes, sessions)')+
+        toggle('memory_history','In-memory history only')+
+        toggle('hello_lock','Lock browser with Windows Hello')+
+        info('Profile encryption uses your Windows account (DPAPI). In-memory history clears saved history immediately.'))+
+      card('Network and downloads',
+        toggle('https_only','HTTPS-Only mode')+
+        toggle('adblock','Block ads (AdBlock)')+
+        toggle('trackers','Block trackers')+
+        info('Tracking prevention')+choices('tracking_level',['Basic','Balanced','Strict'],[0,1,2])+
+        toggle('safe_downloads','Block background and risky executable downloads'))+
+      card('Site permissions',
+        toggle('block_camera','Block camera access')+
+        toggle('block_mic','Block microphone access')+
+        toggle('block_geo','Block location (geolocation)')+
+        toggle('block_notify','Block notifications')+
+        info('When off, websites ask for your permission per session without saving it permanently.'));
+ }
+ else if(category===5)box.innerHTML=card('',hotkeys.map(([l,k])=>`<div class="row">${l}<kbd>${k}</kbd></div>`).join(''));
  else box.innerHTML='';
  if(transition)animate(box)
 }
