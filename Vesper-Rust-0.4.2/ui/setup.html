@@ -75,7 +75,7 @@ button:disabled{opacity:.45;cursor:default}
     </div>
   </div>
   <div class="main">
-    <div class="meta"><b>VESPER</b><span id="ver">Windows x64 / 0.4.3</span></div>
+    <div class="meta"><b>VESPER</b><span id="ver">Windows x64 / 0.4.4</span></div>
 
     <div id="v-form" class="view active">
       <h1 id="title">Install VESPER</h1>
@@ -106,7 +106,7 @@ button:disabled{opacity:.45;cursor:default}
 
     <div id="v-done" class="view">
       <h1 id="dTitle">All set</h1>
-      <p id="dSub" class="sub">VESPER 0.4.3 is installed. You can launch the browser now.</p>
+      <p id="dSub" class="sub">VESPER 0.4.4 is installed. You can launch the browser now.</p>
       <div id="dDirBox">
         <div class="label">VESPER folder</div>
         <div class="path-row"><input id="dDir" type="text" readonly></div>
@@ -131,7 +131,7 @@ button:disabled{opacity:.45;cursor:default}
 const $=s=>document.querySelector(s);
 const api=window.chrome.webview;
 const send=(action,extra={})=>api.postMessage({action,...extra});
-let state={version:'0.4.3',dir:'',installed:false,start:true,desktop:true,autostart:false,uninstallOnly:false};
+let state={version:'0.4.4',dir:'',installed:false,start:true,desktop:true,autostart:false,uninstallOnly:false};
 
 function show(id){
   document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id===id));
@@ -145,7 +145,7 @@ function applyForm(){
   $('#err').textContent='';
   if(state.installed){
     $('#title').textContent='Update VESPER?';
-    $('#sub').textContent='Memory Saver, Privacy & Security, rounded frameless window and system tray. Tabs, bookmarks and settings are preserved.';
+    $('#sub').textContent='Minimal top bar, dropdown menu, selectable toolbar icons, bold home clock and Privacy & Security. Tabs, bookmarks and settings are preserved.';
     $('#go').textContent=`Update to ${state.version}`;
     $('#uninstall').hidden=false;
     $('#browse').hidden=true;

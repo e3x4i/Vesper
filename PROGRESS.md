@@ -3,7 +3,8 @@
 Останнє оновлення: 2026-12-28 (Antigravity)
 
 ## Поточний стан
-- **Vesper Rust 0.4.3** (у директорії `Vesper-Rust-0.4.2`, із збереженням профілю `VesperRust042` для безшовного оновлення з 0.4.2):
+- **Vesper Rust 0.4.4** (у директорії `Vesper-Rust-0.4.2`, із збереженням профілю `VesperRust042` для безшовного оновлення):
+  - Закріплено **Minimal** верхню панель (`80 px`), додано 3 набори значків (**Fluent**, **Minimal Line**, **Soft Bold** у Settings → Appearance), фірмове дропдаун-меню Vesper (`#menu`), жирніший шрифт годинника на стартовій сторінці, зібрано `dist/Vesper-Setup-0.4.4.exe` та `dist/VesperRust.exe`.
   - Бекенд (`src/saver.rs`, `src/main.rs`, `src/actions.rs`, `src/profile.rs`, `src/web.rs`): додано безпечну десеріалізацію `saver::Mode` (невідомі значення не скидають профіль), скидання `unsafe_request` при новій навігації, юніт-тести у `src/tests.rs`.
   - Інтерфейс (`ui/view.js`, `ui/style.css`, `ui/index.html`): налаштування Memory Saver (`Off`, `Freeze`, `Moderate`, `Balanced`, `Maximum`), список винятків сайтів, перемикач позначки вивантажених вкладок (`rings`), пункт меню `Pin/Unpin tab`, стилі `.tab.pinned` і `.tab.discarded`, виправлення порядку вкладок у DOM при `pin`/`discard`.
   - Анімація запуску (`ui/index.html`, `ui/style.css`, `ui/view.js`): плавний splash-логотип `VESPER` при старті браузера (вимикається, якщо вимкнені анімації).

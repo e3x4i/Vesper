@@ -118,7 +118,13 @@ impl Trial {
             self.execute(
                 a,
                 true,
-                "document.querySelector('nav [data-act=settings]').click()",
+                "document.querySelector('nav [data-act=menu]').click()",
+            )?;
+            self.delay(a, 250)?;
+            self.execute(
+                a,
+                true,
+                "document.querySelector('#menu [data-m=settings]').click()",
             )?;
             self.delay(a, 350)?;
             let settings=self.execute(a,true,"document.querySelector('#settings').offsetHeight>0 && document.querySelectorAll('#sections button').length===6")?;

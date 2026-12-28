@@ -18,8 +18,39 @@ const brand=host=>{
 const wall=i=>i===2?(prefs.custom?`https://local.vesper.invalid/custom.${prefs.custom}?v=${customStamp}`:''):`https://builtin.vesper.invalid/${i?'night':'mist'}.png`;
 const action=k=>$('[data-act="'+k+'"]');
 $$('.brand').forEach(x=>x.innerHTML=logo);
+const svgPaths={
+ back:'<path d="M15 18l-6-6 6-6"/>',
+ forward:'<path d="M9 18l6-6-6-6"/>',
+ reload:'<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>',
+ stop:'<path d="M18 6L6 18M6 6l12 12"/>',
+ home:'<path d="M3 10.5L12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/>',
+ bookmark:'<path d="M12 3.5l2.7 5.5 6.1.9-4.4 4.3 1 6-5.4-2.9-5.4 2.9 1-6-4.4-4.3 6.1-.9z"/>',
+ shield:'<path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><path d="M9.5 12l1.8 1.8 3.5-3.6"/>',
+ downloads:'<path d="M12 4v11"/><path d="M7.5 11.5L12 16l4.5-4.5"/><path d="M5 20h14"/>',
+ favorites:'<path d="M6 4h12a1 1 0 0 1 1 1v15l-7-4-7 4V5a1 1 0 0 1 1-1z"/>',
+ history:'<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>',
+ menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',
+ add:'<path d="M12 5v14M5 12h14"/>',
+ reopen:'<path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>',
+ full:'<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
+ notes:'<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h4"/>',
+ palette:'<circle cx="12" cy="12" r="8"/><circle cx="9.5" cy="9.5" r="1"/><circle cx="14.5" cy="9.5" r="1"/><circle cx="9.5" cy="14.5" r="1"/>',
+ settings:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+ quit:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>'
+};
+const svgIcon=k=>`<svg viewBox="0 0 24 24" aria-hidden="true">${svgPaths[k]||''}</svg>`;
+const fluentMap={back:'&#xe72b;',forward:'&#xe72a;',reload:'&#xe72c;',stop:'&#xe711;',home:'&#xe80f;',shield:'&#xe83d;',downloads:'&#xe896;',favorites:'&#xe728;',history:'&#xe81c;',menu:'&#xe700;',add:'&#xe710;'};
+function applyIcons(loading,saved){
+ const pack=prefs.icon_pack??1;
+ body.dataset.icons=pack;
+ const setBtn=(act,key)=>{const el=action(act);if(el)el.innerHTML=pack===0?fluentMap[key]:svgIcon(key)};
+ for(const k of ['back','forward','home','shield','downloads','favorites','history','menu','add'])setBtn(k,k);
+ setBtn('reload',loading?'stop':'reload');
+ const star=action('bookmark');
+ if(star)star.innerHTML=pack===0?(saved?'&#xe735;':'&#xe734;'):svgIcon('bookmark');
+}
 function theme(){
- body.dataset.theme=prefs.theme;body.dataset.wall=prefs.wallpaper;body.dataset.bar=prefs.topbar??0;
+ body.dataset.theme=prefs.theme;body.dataset.wall=prefs.wallpaper;body.dataset.icons=prefs.icon_pack??1;
  body.classList.toggle('off',!prefs.transitions||!prefs.motion);
  body.style.setProperty('--accent',prefs.accent);
  let [r,g,b]=prefs.accent.slice(1).match(/../g).map(v=>parseInt(v,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
@@ -78,9 +109,9 @@ function render(s){
     else{drafts.delete(s.id);query.value=''}
  }
  action('back').disabled=!s.back;action('forward').disabled=!s.forward;
- action('reload').innerHTML=active.loading?'&#xe711;':'&#xe72c;';
  action('max').innerHTML=s.max?'&#xe923;':'&#xe922;';
- const star=action('bookmark');star.disabled=home;star.classList.toggle('saved',s.saved);star.innerHTML=s.saved?'&#xe735;':'&#xe734;';
+ const star=action('bookmark');star.disabled=home;star.classList.toggle('saved',s.saved);
+ applyIcons(active.loading,s.saved);
  drawTabs();
  const key=JSON.stringify([prefs.theme,prefs.engine,s.shortcuts]);
  if(key!==quickKey){
@@ -178,7 +209,7 @@ window.onresize=()=>{fit();if(ready)scene()};
 
 const sections=['Appearance','Home','Animations','Tabs','Privacy & Security','Keyboard shortcuts'];
 const names=['e790','e80f','e768','e8fd','e83d','e765'];
-const terms=['browser theme light black white dark graphite top bar style glass compact single row connected minimal accent color colour background wallpaper custom image gif png jpg mist eclipse','search engine google bing duckduckgo clock time date edit shortcuts notes','enable animations individual effects character GIF playback snow shooting stars weather interface transitions','speed performance preload restore startup sleep memory saver discard freeze pinned exceptions always active sites background tabs tray minutes never','privacy security https only ssl adblock ads trackers tracking prevention encrypt profile dpapi history memory windows hello lock pin camera microphone geolocation location notifications downloads','keyboard hotkeys keys shortcuts'];
+const terms=['browser theme light black white dark graphite toolbar icons fluent minimal line soft bold accent color colour background wallpaper custom image gif png jpg mist eclipse','search engine google bing duckduckgo clock time date edit shortcuts notes','enable animations individual effects character GIF playback snow shooting stars weather interface transitions','speed performance preload restore startup sleep memory saver discard freeze pinned exceptions always active sites background tabs tray minutes never','privacy security https only ssl adblock ads trackers tracking prevention encrypt profile dpapi history memory windows hello lock pin camera microphone geolocation location notifications downloads','keyboard hotkeys keys shortcuts'];
 const hotkeys=[['New tab','Ctrl + T'],['Close tab','Ctrl + W / Ctrl + F4'],['Reopen closed tab','Ctrl + Shift + T'],['Next or previous tab','Ctrl + Tab / Ctrl + Shift + Tab'],['Select by number','Ctrl + 1 … 9'],['Address bar','Ctrl + L / Alt + D / F6'],['History','Ctrl + H'],['Downloads','Ctrl + J'],['Bookmark this page','Ctrl + D'],['Bookmarks','Ctrl + Shift + O'],['Reload','Ctrl + R / F5'],['Reload without cache','Ctrl + Shift + R'],['Zoom','Ctrl + plus, minus, 0'],['Back or forward','Alt + ← / Alt + →'],['Home','Alt + Home'],['Full screen','F11'],['Settings','Ctrl + ,'],['Close window','Alt + F4']];
 const palette=['#C0CCDE','#AC9AFF','#F3A1C2','#FF976F','#F3C65F','#69CEAE','#6DB5FF'];
 const html=(el,txt)=>{el.innerHTML=txt};
@@ -201,7 +232,7 @@ function page(transition=true){
     const mini=[['#1d1f24','#555861'],['#000','#333336'],['#f9fafd','#b8c0d4']];
     const pick=(k,i)=>prefs[k]===i?' picked':'';
     box.innerHTML=card('Browser theme','<div class="choices">'+['Graphite','Black','Light'].map((name,i)=>`<button class="choice theme${pick('theme',i)}" data-pref="theme" data-val="${i}"><div class="mini" style="--mini:${mini[i][0]};--bar:${mini[i][1]}"></div>${name}</button>`).join('')+'</div>')+
-    card('Top bar style',choices('topbar',['Glass','Compact','Connected','Minimal'],[0,1,2,3])+info('Glass: floating centered bar · Compact: single row · Connected: joined active tab · Minimal: slim monochrome with version badge.'))+
+    card('Toolbar icons',choices('icon_pack',['Fluent','Minimal Line','Soft Bold'],[0,1,2])+info('Changes the icon style on the top bar immediately.'))+
     card('Accent color','<div class="choices">'+palette.map(c=>`<button class="color${pick('accent',c)}" style="background:${c}" title="${c}" data-pref="accent" data-val="${c}"></button>`).join('')+`<div id="hex"><input value="${prefs.accent}" maxlength="7" aria-label="Hex color"><button id="hexApply" title="Apply color">&#xe73e;</button></div></div>`)+
     card('','<div class="row" style="margin:-6px 0 6px"><h3>New tab wallpaper</h3>'+opt('pick','Choose file…')+'</div><div class="choices">'+walls.map((n,i)=>`<button class="choice wall${pick('wallpaper',i)}" data-pref="wallpaper" data-val="${i}">${wall(i)?'<img alt="" src="'+wall(i)+'">':glyph('e710')}<span>${n}</span></button>`).join('')+'</div>');
     let input=$('#hex input');
@@ -263,8 +294,33 @@ function edit(i){
 function openPanel(p){
  panel=p.name;library=p;
  if(p.image){$('#snapshot').src='data:image/jpeg;base64,'+p.image;$('#snapshot').hidden=false}
- $('#mask').hidden=false;$('#mask').classList.toggle('side',panel!=='settings');
- $('#settings').hidden=panel!=='settings';$('#drawer').hidden=panel==='settings';scene();
+ $('#mask').hidden=false;
+ $('#mask').classList.toggle('side',panel!=='settings'&&panel!=='menu');
+ $('#mask').classList.toggle('drop',panel==='menu');
+ $('#settings').hidden=panel!=='settings';
+ $('#drawer').hidden=panel==='settings'||panel==='menu';
+ $('#menu').hidden=panel!=='menu';
+ scene();
+ if(panel==='menu'){
+    const row=(act,ic,label,key='',cls='')=>`<button class="mitem${cls?' '+cls:''}" data-m="${act}">${svgIcon(ic)}<span>${label}</span>${key?'<em>'+key+'</em>':''}</button>`;
+    $('#menu').innerHTML=
+      `<div class="mhead">${logo}<b>VESPER</b><small>0.4.4</small><button data-act="dismiss" title="Close">&#xe8bb;</button></div>`+
+      row('add','add','New tab','Ctrl+T')+
+      row('reopen','reopen','Reopen closed tab','Ctrl+Shift+T')+
+      row('full','full','Full screen','F11')+
+      '<div class="msep"></div>'+
+      row('favorites','favorites','Bookmarks','Ctrl+Shift+O')+
+      row('history','history','History','Ctrl+H')+
+      row('downloads','downloads','Downloads','Ctrl+J')+
+      row('notes','notes','Notes')+
+      '<div class="msep"></div>'+
+      row('appearance','palette','Customize')+
+      row('privacy','shield','Privacy & Security')+
+      row('settings','settings','Settings','Ctrl+,')+
+      '<div class="msep"></div>'+
+      row('quit','quit','Exit VESPER','','danger');
+    return;
+ }
  if(panel==='settings'){$('#filter').value='';page();$('#filter').focus();return}
  $('#heading').textContent=({notes:'Notes',links:'Shortcuts',tab:'Tab',engine:'Search engine',history:'History',favorites:'Bookmarks',downloads:'Downloads'})[panel];
  items.innerHTML='';items.scrollTop=0;
@@ -287,7 +343,7 @@ function openPanel(p){
  }
 }
 function dismiss(){
- panel='';library={};$('#mask').hidden=true;$('#snapshot').hidden=true;$('#snapshot').removeAttribute('src');items.innerHTML='';$('#options').innerHTML='';scene()
+ panel='';library={};$('#mask').hidden=true;$('#mask').classList.remove('side','drop');$('#menu').hidden=true;$('#menu').innerHTML='';$('#snapshot').hidden=true;$('#snapshot').removeAttribute('src');items.innerHTML='';$('#options').innerHTML='';scene()
 }
 let editIndex=null;
 document.addEventListener('click',e=>{
@@ -307,6 +363,13 @@ document.addEventListener('click',e=>{
  else if(d.site!==undefined)send('exception',d.site,0,{remove:true});
  else if(d.open!==undefined)send('go',library[panel][+d.open].url);
  else if(d.remove!==undefined)send('remove',library[panel][+d.remove].url);
+ else if(d.m){
+    if(d.m==='appearance'){category=0;send('settings')}
+    else if(d.m==='privacy'){category=4;send('settings')}
+    else if(d.m==='settings'){send('settings')}
+    else if(d.m==='add'||d.m==='reopen'||d.m==='full'){send('dismiss');send(d.m)}
+    else send(d.m);
+ }
  else if(d.act==='shield'){category=4;send('settings')}
  else if(d.act&&!['saveLink','deleteLink','cancel'].includes(d.act))send(d.act);
 });

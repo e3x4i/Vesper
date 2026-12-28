@@ -184,7 +184,7 @@ impl App {
         let t = self.cur();
         let show =
             !t.url.is_empty() && t.view.is_some() && (self.panel.is_empty() || self.capturing);
-        self.ui.layout(self.shell.as_ref(), t.view.as_ref(), show, self.p.prefs.topbar);
+        self.ui.layout(self.shell.as_ref(), t.view.as_ref(), show);
     }
     unsafe fn refresh(&self) {
         if !self.online || self.exit {

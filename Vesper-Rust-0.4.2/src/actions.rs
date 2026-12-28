@@ -87,6 +87,11 @@ impl App {
         let n = self.tabs.len();
         match k {
             "exit" => self.close_or_tray(),
+            "quit" => {
+                self.ui.tray_remove();
+                self.exit = true;
+            }
+            "menu" => self.open("menu"),
             "min" => {
                 ShowWindow(self.ui.h, SW_MINIMIZE);
             }
@@ -332,16 +337,12 @@ impl App {
                             web::apply_tracking_level(&w.core);
                         }
                     }
-                    let topbar_changed = o.topbar != self.p.prefs.topbar;
                     if o.theme != self.p.prefs.theme {
                         if let Some(w) = self.tabs.iter().find_map(|t| t.view.as_ref()) {
                             w.color(o.theme)
                         }
                     }
                     self.p.prefs = o;
-                    if topbar_changed {
-                        self.layout();
-                    }
                     if self.cur().url.is_empty() {
                         if !self.p.prefs.preload {
                             self.tabs[self.at].view = None

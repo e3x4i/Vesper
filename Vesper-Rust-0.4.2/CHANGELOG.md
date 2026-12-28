@@ -1,4 +1,11 @@
-# Changelog — Vesper Rust 0.4.3
+# Changelog — Vesper Rust 0.4.4
+
+## 0.4.4
+- **Minimal top bar (`ui/style.css`, `src/native.rs`)**: made the slim monochrome `80 px` Minimal top bar the default layout with version pill `0.4.4` and quick Privacy & Security shield button.
+- **Toolbar icon packs (`ui/view.js`, `src/profile.rs`)**: added 3 selectable icon styles in Settings → Appearance (**Fluent**, **Minimal Line**, **Soft Bold**).
+- **Vesper dropdown menu (`ui/index.html`, `ui/style.css`, `ui/view.js`, `src/actions.rs`)**: replaced the top-bar Settings button with a Vesper-styled dropdown menu (New tab, Reopen closed tab, Full screen, Bookmarks, History, Downloads, Notes, Customize, Privacy & Security, Settings, Exit VESPER).
+- **Home clock typography (`ui/style.css`)**: updated the start-page clock to a bolder `Segoe UI Variable Display` semibold (`600`) weight with tabular numerals.
+- **Standalone installer**: `Vesper-Setup-0.4.4.exe`.
 
 ## 0.4.3
 - **Startup animation (`ui/index.html`, `ui/style.css`, `ui/view.js`)**: splash logo overlay on browser launch that softly fades out (~1 s) and respects the animations/transitions setting.

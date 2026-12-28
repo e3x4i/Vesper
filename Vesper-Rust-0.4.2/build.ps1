@@ -16,7 +16,7 @@ Build-VesperRust VesperRust @()
 Copy-Item assets\*.png -Destination "$target\images" -Force
 Copy-Item assets\WebView2*.txt -Destination $target -Force
 if($Setup -or $Check -or (!$Stage -and !$Bench)){
-    Build-VesperRust 'Vesper-Setup-0.4.3' @('--features','setup') 'vesper-setup'
+    Build-VesperRust 'Vesper-Setup-0.4.4' @('--features','setup') 'vesper-setup'
 }
 if($Check -or $Bench){Build-VesperRust MeasureRust @('--features','bench')}
 if($Check){
@@ -28,9 +28,9 @@ if($Check){
     if($LASTEXITCODE){throw 'Unit tests failed'}
     $tmpDir=Join-Path ([IO.Path]::GetTempPath()) "vesper-setup-test-$PID"
     try{
-        $p=Start-Process -FilePath "$target\Vesper-Setup-0.4.3.exe" -ArgumentList @('--test-install',$tmpDir) -Wait -PassThru
+        $p=Start-Process -FilePath "$target\Vesper-Setup-0.4.4.exe" -ArgumentList @('--test-install',$tmpDir) -Wait -PassThru
         if($p.ExitCode -ne 0 -or !(Test-Path "$tmpDir\VesperRust.exe") -or !(Test-Path "$tmpDir\images\mist.png")){throw "Installer test-install failed (exit=$($p.ExitCode))"}
-        $p=Start-Process -FilePath "$target\Vesper-Setup-0.4.3.exe" -ArgumentList @('--test-uninstall',$tmpDir) -Wait -PassThru
+        $p=Start-Process -FilePath "$target\Vesper-Setup-0.4.4.exe" -ArgumentList @('--test-uninstall',$tmpDir) -Wait -PassThru
         if($p.ExitCode -ne 0 -or (Test-Path "$tmpDir\VesperRust.exe")){throw "Installer test-uninstall failed (exit=$($p.ExitCode))"}
     } finally {
         if(Test-Path $tmpDir){Remove-Item $tmpDir -Recurse -Force -ErrorAction SilentlyContinue}

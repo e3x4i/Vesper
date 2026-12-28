@@ -35,64 +35,30 @@ nav button{width:36px;height:35px}
 #pill i.sec-ok{color:#69ceae}#pill i.sec-warn{color:#f3c65f}
 #pill:focus-within,#band:focus-within,aside label:focus-within{border-color:var(--accent)}
 #address,#query,#filter{flex:1;height:100%}#pill button.saved{color:var(--accent)}
-main{position:relative;isolation:isolate;height:calc(100% - 92px);overflow:hidden}
+main{position:relative;isolation:isolate;height:calc(100% - 80px);overflow:hidden}
 .full #topbar,.full header,.full nav{display:none!important}.full main{height:100%!important}
-#verpill{display:none;font:600 11px/1 'Segoe UI';color:var(--muted);padding:4px 8px;border-radius:7px;background:color-mix(in srgb,var(--tile),transparent 35%);border:1px solid color-mix(in srgb,var(--line),transparent 40%);margin-right:8px;letter-spacing:.3px;flex:none}
-/* Style 0: Glass Floating */
-body[data-bar="0"] #topbar{background:linear-gradient(180deg,var(--title),var(--bg))}
-body[data-bar="0"] header{height:44px;background:transparent;padding:6px 0 0 8px}
-body[data-bar="0"] header button.brand{display:none}
-body[data-bar="0"] nav{height:48px;background:transparent;border-bottom:1px solid color-mix(in srgb,var(--line),transparent 55%);padding:0 12px 2px 10px;gap:2px}
-body[data-bar="0"] .tab{height:32px;border-radius:11px;border:1px solid transparent}
-body[data-bar="0"] .tab.active{background:color-mix(in srgb,var(--tile) 86%,transparent);border-color:color-mix(in srgb,var(--text) 12%,transparent);box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 2px 10px rgba(0,0,0,.16)}
-body[data-bar="0"] #pill{border-radius:999px;height:34px;max-width:680px;margin:0 auto;padding:0 4px;background:color-mix(in srgb,var(--tile) 82%,transparent);border:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
-body[data-bar="0"] #pill:focus-within{background:var(--tile);border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
-/* Style 1: Compact Single-Row */
-body[data-bar="1"] main{height:calc(100% - 52px)}
-body[data-bar="1"] #topbar{display:flex;align-items:center;height:52px;padding:0 0 0 6px;gap:2px;background:var(--title);border-bottom:1px solid color-mix(in srgb,var(--line),transparent 45%)}
-body[data-bar="1"] header,body[data-bar="1"] nav{display:contents}
-body[data-bar="1"] header button.brand{order:1;width:36px;height:34px}
-body[data-bar="1"] header button.brand svg{width:20px}
-body[data-bar="1"] nav [data-act=back],body[data-bar="1"] nav [data-act=forward],body[data-bar="1"] nav [data-act=reload]{order:2;width:32px;height:32px}
-body[data-bar="1"] nav [data-act=home]{display:none}
-body[data-bar="1"] #pill{order:3;flex:0 1 250px;min-width:150px;height:34px;margin:0 6px;border-radius:999px;padding:0 2px;transition:flex-basis .18s ease,border-color .15s}
-body[data-bar="1"] #pill:focus-within{flex-basis:340px}
-body[data-bar="1"] #strip{order:4;flex:1 1 180px;max-width:none;height:34px;align-items:center}
-body[data-bar="1"] .tab{height:32px;width:185px;border-radius:10px}
-body[data-bar="1"] header [data-act=add]{order:5;width:32px;height:32px}
-body[data-bar="1"] #drag{order:6;flex:0 1 28px;min-width:14px;height:100%}
-body[data-bar="1"] nav [data-act=shield],body[data-bar="1"] nav [data-act=downloads],body[data-bar="1"] nav [data-act=favorites],body[data-bar="1"] nav [data-act=history],body[data-bar="1"] nav [data-act=settings]{order:7;width:32px;height:32px}
-body[data-bar="1"] #drag~button{order:8;width:40px;height:34px}
-/* Style 2: Connected Tabs */
-body[data-bar="2"] header{height:42px;padding:6px 0 0 8px;align-items:flex-end;background:var(--title)}
-body[data-bar="2"] header button.brand{display:none}
-body[data-bar="2"] #strip{gap:2px;align-items:flex-end}
-body[data-bar="2"] .tab{height:34px;border-radius:10px 10px 0 0;transition:background .12s}
-body[data-bar="2"] .tab:not(.active):not(:hover)::after{content:"";position:absolute;right:-1px;top:9px;bottom:9px;width:1px;background:color-mix(in srgb,var(--line),transparent 35%)}
-body[data-bar="2"] .tab.active{height:36px;background:var(--bg);color:var(--text);box-shadow:none;border-radius:11px 11px 0 0}
-body[data-bar="2"] header [data-act=add],body[data-bar="2"] #drag~button{margin-bottom:2px}
-body[data-bar="2"] nav{height:50px;background:var(--bg);border-bottom:1px solid color-mix(in srgb,var(--line),transparent 45%)}
-body[data-bar="2"] #pill{height:34px;border-radius:10px}
-/* Style 3: Vesper Minimal */
-body[data-bar="3"] main{height:calc(100% - 80px)}
-body[data-bar="3"] header{height:38px;padding:4px 0 0 8px;background:var(--title)}
-body[data-bar="3"] header button.brand{display:none}
-body[data-bar="3"] #verpill{display:inline-flex;align-items:center}
-body[data-bar="3"] .tab{height:28px;border-radius:8px;font-size:12.5px;border:1px solid transparent}
-body[data-bar="3"] .tab.active{background:var(--bg);color:var(--text);border-color:color-mix(in srgb,var(--line),transparent 20%);box-shadow:none}
-body[data-bar="3"] header button{height:30px}
-body[data-bar="3"] nav{height:42px;padding:0 10px 0 8px;background:var(--title);border-bottom:1px solid color-mix(in srgb,var(--line),transparent 35%)}
-body[data-bar="3"] nav button{width:32px;height:30px;border-radius:7px}
-body[data-bar="3"] #pill{height:30px;border-radius:8px;background:var(--bg);border:1px solid color-mix(in srgb,var(--line),transparent 35%);font-size:13px}
-body[data-bar="3"] #pill:focus-within{border-color:var(--accent)}
+#verpill{display:inline-flex;align-items:center;font:600 11px/1 'Segoe UI';color:var(--muted);padding:4px 8px;border-radius:7px;background:color-mix(in srgb,var(--tile),transparent 35%);border:1px solid color-mix(in srgb,var(--line),transparent 40%);margin-right:8px;letter-spacing:.3px;flex:none}
+header{height:38px;padding:4px 0 0 8px;background:var(--title)}
+header button.brand{display:none}
+.tab{height:28px;border-radius:8px;font-size:12.5px;border:1px solid transparent}
+.tab.active{background:var(--bg);color:var(--text);border-color:color-mix(in srgb,var(--line),transparent 20%);box-shadow:none}
+header button{height:30px}
+nav{height:42px;padding:0 10px 0 8px;background:var(--title);border-bottom:1px solid color-mix(in srgb,var(--line),transparent 35%)}
+nav button{width:32px;height:30px;border-radius:7px}
+#pill{height:30px;border-radius:8px;background:var(--bg);border:1px solid color-mix(in srgb,var(--line),transparent 35%);font-size:13px}
+#pill:focus-within{border-color:var(--accent)}
+nav button svg,header [data-act=add] svg{width:15px;height:15px;display:block;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+body[data-icons="2"] nav button svg,body[data-icons="2"] header [data-act=add] svg{stroke-width:2.15}
+#pill button.saved svg{fill:currentColor}
 #start,#scene,#motion,#shade,#snapshot,#sky{position:absolute;inset:0;width:100%;height:100%}
 #sky,#snapshot{object-fit:cover}#sky{object-position:20% 16%}
 #shade{background:linear-gradient(to left,var(--near),var(--far))}
 body[data-wall="1"] #sky{object-position:72% 36%}
 body[data-wall="1"] #shade{background:linear-gradient(to right,var(--near),var(--far))}
 body[data-wall="2"] #sky{object-position:center}body[data-wall="2"] #shade{background:var(--cover)}
-#clock{position:absolute;right:36px;top:25px;text-align:right;font-size:13px}
-#clock div{font:36px 'Segoe UI Light','Segoe UI';font-weight:300;margin-bottom:1px}
+#clock{position:absolute;right:36px;top:24px;text-align:right;font-size:13px}
+#clock div{font:600 42px/1.06 'Segoe UI Variable Display','Segoe UI',sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.5px;margin-bottom:3px;text-shadow:0 2px 14px rgba(0,0,0,.35)}
+#clock span{font-weight:500;opacity:.9}
 body:not([data-wall="0"]) #clock{left:36px;right:auto;text-align:left}
 #hero{position:absolute;top:50%;left:70.5%;transform:translate(-50%,-50%);width:min(638px,59% - 60px)}
 body[data-wall="1"] #hero{left:29.5%}body[data-wall="2"] #hero{left:50%;width:min(638px,100% - 60px)}
@@ -116,6 +82,20 @@ body[data-wall="1"] #hero{left:29.5%}body[data-wall="2"] #hero{left:50%;width:mi
 #error{height:100%;display:grid;place-content:center;gap:15px;font-size:18px}#error button{height:38px}
 #mask{position:fixed;inset:0;background:#0003;display:flex;align-items:center;justify-content:center;z-index:3;backdrop-filter:blur(5px)}
 #mask.side{justify-content:flex-end;padding:16px;background:#0002;backdrop-filter:none}
+#mask.drop{justify-content:flex-end;align-items:flex-start;padding:86px 12px 12px;background:rgba(0,0,0,.18);backdrop-filter:none}
+#menu{width:284px;border-radius:16px;background:color-mix(in srgb,var(--bg) 94%,var(--title));border:1px solid var(--line);box-shadow:0 18px 48px rgba(0,0,0,.5);padding:6px;animation:menuDrop .14s cubic-bezier(.16,1,.3,1)}
+@keyframes menuDrop{from{opacity:0;transform:translateY(-6px) scale(.97)}to{opacity:1;transform:none}}
+.mhead{display:flex;align-items:center;gap:9px;padding:8px 8px 10px 11px;border-bottom:1px solid color-mix(in srgb,var(--line),transparent 40%);margin-bottom:5px}
+.mhead svg{width:17px;height:17px;color:var(--accent);flex:none}
+.mhead b{font:600 13.5px 'Segoe UI';letter-spacing:1.4px}
+.mhead small{margin:0 auto 0 2px;font-size:11px;color:var(--muted);padding:2px 6px;border-radius:6px;background:var(--tile)}
+.mhead button{width:26px;height:26px;font:12px 'Segoe MDL2 Assets';border-radius:7px}
+.mitem{width:100%;height:35px;padding:0 10px;border-radius:9px;justify-content:flex-start;gap:10px;font-size:13px;color:var(--text)}
+.mitem svg{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;color:var(--muted)}
+.mitem:hover svg{color:var(--text)}
+.mitem em{margin-left:auto;font:11.5px 'Segoe UI';font-style:normal;color:var(--muted)}
+.mitem.danger:hover{background:rgba(229,83,75,.14);color:#ff8a84}.mitem.danger:hover svg{color:#ff8a84}
+.msep{height:1px;background:color-mix(in srgb,var(--line),transparent 45%);margin:5px 8px}
 section{background:var(--bg);border:1px solid var(--line);border-radius:22px;overflow:hidden;box-shadow:0 14px 64px #0003;animation:arrive .17s ease-out}
 #settings{width:min(854px,100% - 40px);height:min(610px,100% - 40px)}
 .head{height:65px;border-bottom:1px solid var(--line);gap:10px;padding:0 18px 0 24px;font-size:20px;font-weight:600}
