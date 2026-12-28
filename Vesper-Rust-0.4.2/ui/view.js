@@ -304,7 +304,16 @@ document.onkeydown=e=>{
  if(cmd){e.preventDefault();if(cmd==='escape'&&e.target===addr)addr.blur();send(cmd)}
 };
 api.addEventListener('message',({data:s})=>{
- if(s.kind==='state'){ready=true;render(s)}
+ if(s.kind==='state'){
+    if(!ready){
+       ready=true;render(s);
+       const sp=$('#splash');
+       if(sp){
+          if(!prefs.motion||!prefs.transitions)sp.remove();
+          else setTimeout(()=>{sp.classList.add('done');setTimeout(()=>sp.remove(),450)},620);
+       }
+    }else render(s);
+ }
  if(s.kind==='focus'){const f=$('#'+s.field);f?.focus();f?.select()}
  if(s.kind==='icon'){if(s.icon)icons.set(s.id,s.icon);else icons.delete(s.id);drawTabs()}
  if(s.kind==='panel')openPanel(s);

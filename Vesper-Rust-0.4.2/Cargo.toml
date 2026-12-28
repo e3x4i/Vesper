@@ -6,6 +6,16 @@ publish = false
 
 [features]
 bench = []
+setup = []
+
+[[bin]]
+name = "vesper-rust"
+path = "src/main.rs"
+
+[[bin]]
+name = "vesper-setup"
+path = "src/bin/setup.rs"
+required-features = ["setup"]
 
 [dependencies]
 webview2-com = "=0.39.1"

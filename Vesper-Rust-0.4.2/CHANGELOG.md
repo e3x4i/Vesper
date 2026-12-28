@@ -7,6 +7,8 @@
 - **Site exceptions**: `Always keep these sites active` list in Settings → Tabs (up to 100 normalized domains, matching subdomains).
 - **Discarded tab indicator & scroll restore**: optional dashed ring on discarded tabs (`rings` preference) and automatic scroll restoration after reload.
 - **Benchmarks & tests**: added `saver` and `saver50` trials in `src/bench.rs` and `tests/memory.ps1`, plus unit tests for host normalization, exception matching and profile compatibility.
+- **Startup animation (`ui/index.html`, `ui/style.css`, `ui/view.js`)**: splash logo overlay on browser launch that softly fades out (~1 s) and respects the animations/transitions setting.
+- **Standalone installer (`src/bin/setup.rs`, `ui/setup.html`)**: single-file `Vesper-Setup-0.4.2.exe` (~5.2 MiB) with two-column dark UI, folder picker, Start Menu / Desktop shortcuts, Windows startup toggle, update/uninstall flow, running-instance detection and Windows Apps & Features registration (preserving user profile on uninstall).
 
 ## Fixed
 - Unknown `saver` mode values in `profile.json` now fall back to `Balanced` instead of resetting the whole profile.
