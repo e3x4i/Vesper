@@ -86,7 +86,7 @@ impl App {
     pub unsafe fn command(&mut self, k: &str) {
         let n = self.tabs.len();
         match k {
-            "exit" => self.exit = true,
+            "exit" => self.close_or_tray(),
             "min" => {
                 ShowWindow(self.ui.h, SW_MINIMIZE);
             }

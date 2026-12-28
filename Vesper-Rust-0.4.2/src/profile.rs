@@ -34,6 +34,7 @@ pub struct Options {
     pub saver:saver::Mode,
     pub exceptions:Vec<String>,
     pub rings:bool,
+    pub tray:bool,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -50,7 +51,7 @@ impl Default for Options {
             transitions: true,
             restore: true,
             preload: true,
-            sleep: 5,saver:saver::Mode::Balanced,exceptions:vec![],rings:true,
+            sleep: 5,saver:saver::Mode::Balanced,exceptions:vec![],rings:true,tray:true,
         }
     }
 }

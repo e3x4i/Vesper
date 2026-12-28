@@ -227,7 +227,7 @@ api.addEventListener('message',({data:m})=>{
     show('v-done');
   }else if(m.kind==='running'){
     applyForm();
-    modal('VESPER is running','Close all VESPER windows first, then try again.',[{label:'OK',cls:'btn-ok'}]);
+    modal('VESPER is running','Close all VESPER windows first (check the system tray icon → Exit), then try again.',[{label:'OK',cls:'btn-ok'}]);
   }else if(m.kind==='error'){
     applyForm();
     modal('Operation failed',m.message||'Could not complete the operation.',[{label:'OK',cls:'btn-ok'}]);

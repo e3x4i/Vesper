@@ -1,8 +1,14 @@
 use super::*;
+use windows::Win32::UI::Shell::{
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+};
 use windows_sys::Win32::{
     Graphics::{Dwm::*, Gdi::*},
-    UI::HiDpi::*,
+    UI::{Controls::MARGINS, HiDpi::*},
 };
+const WM_TRAY: u32 = WM_APP + 10;
+const WM_WAKE_TRAY: u32 = WM_APP + 11;
+const TRAY_ID: u32 = 1;
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
@@ -118,7 +124,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         WM_MOVE => send(Event::Moved),
         WM_TIMER => send(Event::Timer(w)),
         WM_CLOSE => {
-            send(Event::Exit);
+            send(Event::CloseRequest);
             return 0;
         }
         WM_DESTROY => {
@@ -128,6 +134,42 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         x if x == WM_APP + 3 => send(Event::Notice(
             "Profile could not be saved. Check free disk space.",
         )),
+        x if x == WM_WAKE_TRAY => {
+            send(Event::TrayOpen);
+            return 0;
+        }
+        x if x == WM_TRAY => {
+            let ev = (l as u32) & 0xFFFF;
+            if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK {
+                send(Event::TrayOpen);
+            } else if ev == WM_RBUTTONUP {
+                let menu = CreatePopupMenu();
+                if !menu.is_null() {
+                    AppendMenuW(menu, MF_STRING, 1, w!("Open VESPER"));
+                    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+                    AppendMenuW(menu, MF_STRING, 2, w!("Exit"));
+                    let mut pt = POINT::default();
+                    GetCursorPos(&mut pt);
+                    SetForegroundWindow(h);
+                    let cmd = TrackPopupMenu(
+                        menu,
+                        TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                        pt.x,
+                        pt.y,
+                        0,
+                        h,
+                        null(),
+                    );
+                    DestroyMenu(menu);
+                    if cmd == 1 {
+                        send(Event::TrayOpen);
+                    } else if cmd == 2 {
+                        send(Event::Exit);
+                    }
+                }
+            }
+            return 0;
+        }
         _ => (),
     }
     DefWindowProcW(h, m, w, l)
@@ -136,6 +178,7 @@ pub struct Window {
     pub h: HWND,
     pub host: HWND,
     pub full: bool,
+    tray: bool,
     before: WINDOWPLACEMENT,
 }
 impl Window {
@@ -175,6 +218,14 @@ impl Window {
         );
         assert!(!h.is_null());
         DwmSetWindowAttribute(h, 20, &1u32 as *const _ as _, 4);
+        DwmSetWindowAttribute(h, 33, &2u32 as *const _ as _, 4);
+        let margins = MARGINS {
+            cxLeftWidth: 0,
+            cxRightWidth: 0,
+            cyTopHeight: 0,
+            cyBottomHeight: 1,
+        };
+        DwmExtendFrameIntoClientArea(h, &margins);
         SetWindowPos(
             h,
             null_mut(),
@@ -203,8 +254,46 @@ impl Window {
             h,
             host,
             full: false,
+            tray: false,
             before: WINDOWPLACEMENT::default(),
         }
+    }
+    pub unsafe fn tray_add(&mut self) {
+        if self.tray {
+            return;
+        }
+        let inst = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(null());
+        let icon = LoadIconW(inst, 1 as _);
+        let mut tip = [0u16; 128];
+        for (i, ch) in "VESPER".encode_utf16().enumerate() {
+            tip[i] = ch;
+        }
+        let nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: windows::Win32::Foundation::HWND(self.h),
+            uID: TRAY_ID,
+            uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
+            uCallbackMessage: WM_TRAY,
+            hIcon: windows::Win32::UI::WindowsAndMessaging::HICON(icon),
+            szTip: tip,
+            ..Default::default()
+        };
+        if Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
+            self.tray = true;
+        }
+    }
+    pub unsafe fn tray_remove(&mut self) {
+        if !self.tray {
+            return;
+        }
+        let nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: windows::Win32::Foundation::HWND(self.h),
+            uID: TRAY_ID,
+            ..Default::default()
+        };
+        let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+        self.tray = false;
     }
     pub unsafe fn maximize(&self) {
         if !self.full {
@@ -267,30 +356,25 @@ impl Window {
     pub unsafe fn layout(&self, shell: Option<&Shell>, page: Option<&View>, show: bool) {
         let mut r = RECT::default();
         GetClientRect(self.h, &mut r);
-        let active = IsIconic(self.h) == 0;
+        let active = IsWindowVisible(self.h) != 0 && IsIconic(self.h) == 0;
         let d = dpi(self.h);
-        let edge = if self.full || IsZoomed(self.h) != 0 {
-            0
-        } else {
-            (3 * d + 48) / 96
-        };
         let top = if self.full { 0 } else { (95 * d + 48) / 96 };
-        let w = (r.right - edge * 2).max(1);
-        let h = (r.bottom - edge * 2).max(1);
+        let w = r.right.max(1);
+        let h = r.bottom.max(1);
         if let Some(sh) = shell {
             let _ = sh.c.SetBounds(windows::Win32::Foundation::RECT {
-                left: edge,
-                top: edge,
-                right: edge + w,
-                bottom: edge + h,
+                left: 0,
+                top: 0,
+                right: w,
+                bottom: h,
             });
             let _ = sh.c.SetIsVisible(active && (!self.full || !show));
         }
         SetWindowPos(
             self.host,
             HWND_TOP,
-            edge,
-            top + edge,
+            0,
+            top,
             w,
             (h - top).max(1),
             SWP_NOACTIVATE

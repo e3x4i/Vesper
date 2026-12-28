@@ -41,6 +41,8 @@ enum Event {
     Moved,
     Timer(usize),
     Exit,
+    CloseRequest,
+    TrayOpen,
     Command(&'static str),
     Notice(&'static str),
     Start(u64, u64),
@@ -190,7 +192,7 @@ impl App {
         let t = self.cur();
         let (back, fwd, _, _) = t.view.as_ref().map(|v| v.state()).unwrap_or_default();
         let tabs:Vec<_>=self.tabs.iter().map(|t|json!({"id":t.id,"title":if t.url.is_empty(){"New tab"}else if t.title.is_empty(){&t.url}else{&t.title},"discarded":t.saver.discarded,"pinned":t.saver.pinned,"loaded":t.view.is_some(),"loading":t.loading,"asleep":t.asleep,"failed":t.failed,"audio":t.audio,"mute":t.muted})).collect();
-        self.post(json!({"kind":"state","tabs":tabs,"id":t.id,"url":t.url,"back":back,"forward":fwd,"saved":self.p.favorites.iter().any(|l|l.url==t.url),"max":IsZoomed(self.ui.h)!=0,"full":self.ui.full,"min":IsIconic(self.ui.h)!=0,"prefs":self.p.prefs,"shortcuts":self.p.shortcuts}));
+        self.post(json!({"kind":"state","tabs":tabs,"id":t.id,"url":t.url,"back":back,"forward":fwd,"saved":self.p.favorites.iter().any(|l|l.url==t.url),"max":IsZoomed(self.ui.h)!=0,"full":self.ui.full,"min":IsIconic(self.ui.h)!=0||IsWindowVisible(self.ui.h)==0,"prefs":self.p.prefs,"shortcuts":self.p.shortcuts}));
     }
     unsafe fn changed(&mut self) {
         self.dirty = true;
@@ -453,6 +455,29 @@ impl App {
             }
         }
     }
+    unsafe fn close_or_tray(&mut self) {
+        if !cfg!(feature = "bench") && self.p.prefs.tray && !self.broken {
+            self.dismiss();
+            self.save();
+            self.ui.tray_add();
+            ShowWindow(self.ui.h, SW_HIDE);
+            self.layout();
+            self.refresh();
+        } else {
+            self.ui.tray_remove();
+            self.exit = true;
+        }
+    }
+    unsafe fn restore_from_tray(&mut self) {
+        self.ui.tray_remove();
+        ShowWindow(self.ui.h, SW_SHOW);
+        if IsIconic(self.ui.h) != 0 {
+            ShowWindow(self.ui.h, SW_RESTORE);
+        }
+        SetForegroundWindow(self.ui.h);
+        self.layout();
+        self.refresh();
+    }
     fn fatal(&mut self) {
         self.broken = true;
         send(Event::Notice(
@@ -478,7 +503,12 @@ impl App {
                     );
                 }
             }
-            Event::Exit => self.exit = true,
+            Event::Exit => {
+                self.ui.tray_remove();
+                self.exit = true;
+            }
+            Event::CloseRequest => self.close_or_tray(),
+            Event::TrayOpen => self.restore_from_tray(),
             Event::Layout => {
                 self.layout();
                 self.refresh()
@@ -709,6 +739,8 @@ unsafe fn run() -> i32 {
         if mutex.is_null() || GetLastError() == ERROR_ALREADY_EXISTS {
             let h = FindWindowW(w!("VesperRust042Window"), null());
             if !h.is_null() {
+                PostMessageW(h, WM_APP + 11, 0, 0);
+                ShowWindow(h, SW_SHOW);
                 if IsIconic(h) != 0 {
                     ShowWindow(h, SW_RESTORE);
                 }
@@ -816,6 +848,7 @@ unsafe fn run() -> i32 {
     if !a.writer.take().unwrap().finish() {
         MessageBoxW(a.ui.h, w!("Profile save failed."), w!("Vesper Rust"), MB_OK);
     }
+    a.ui.tray_remove();
     WINDOW.with(|h| h.set(null_mut()));
     DestroyWindow(a.ui.h);
     status

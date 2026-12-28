@@ -271,7 +271,7 @@ fn do_install(
     touch_system: bool,
     report: impl Fn(&str, u8),
 ) -> std::result::Result<(), String> {
-    if is_browser_running() {
+    if touch_system && is_browser_running() {
         return Err("__RUNNING__".into());
     }
     report("Copying files…", 28);
@@ -316,7 +316,7 @@ fn do_install(
 }
 
 fn do_uninstall(dir: PathBuf, touch_system: bool, report: impl Fn(&str, u8)) -> std::result::Result<(), String> {
-    if is_browser_running() {
+    if touch_system && is_browser_running() {
         return Err("__RUNNING__".into());
     }
     report("Removing shortcuts…", 35);
