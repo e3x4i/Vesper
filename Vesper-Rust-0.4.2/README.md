@@ -1,8 +1,8 @@
-# Vesper Rust 0.4.2
+# Vesper Rust 0.4.3
 
 Windows x64 • Microsoft Edge WebView2 Runtime • English
 
-Use **.stage/VesperRust.exe** (or run `.\build.ps1` to produce `dist/VesperRust.exe` and the standalone installer `dist/Vesper-Setup-0.4.2.exe`). Keep the `images` folder beside the executable if running portable. This build uses a separate application lock and profile in `%LOCALAPPDATA%\VesperRust042`. It never imports an existing browser profile. URLs, bookmarks, notes, shortcuts, pinned state and preferences are stored in plain text in `profile.json`. Website data is stored in `WebView`.
+Use **.stage/VesperRust.exe** (or run `.\build.ps1` to produce `dist/VesperRust.exe` and the standalone installer `dist/Vesper-Setup-0.4.3.exe`). Keep the `images` folder beside the executable if running portable. This build keeps the `%LOCALAPPDATA%\VesperRust042` profile location so updating from 0.4.2 preserves tabs, bookmarks, notes and settings. Profile data is encrypted via Windows DPAPI when enabled (default). Website data is stored in `WebView`.
 
 ## Memory Saver (new in 0.4.2)
 

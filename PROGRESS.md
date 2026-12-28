@@ -3,7 +3,7 @@
 Останнє оновлення: 2026-12-28 (Antigravity)
 
 ## Поточний стан
-- **Vesper-Rust-0.4.2** — завершено реалізацію та перевірку **Memory Saver**, яку розпочав Codex.
+- **Vesper Rust 0.4.3** (у директорії `Vesper-Rust-0.4.2`, із збереженням профілю `VesperRust042` для безшовного оновлення з 0.4.2):
   - Бекенд (`src/saver.rs`, `src/main.rs`, `src/actions.rs`, `src/profile.rs`, `src/web.rs`): додано безпечну десеріалізацію `saver::Mode` (невідомі значення не скидають профіль), скидання `unsafe_request` при новій навігації, юніт-тести у `src/tests.rs`.
   - Інтерфейс (`ui/view.js`, `ui/style.css`, `ui/index.html`): налаштування Memory Saver (`Off`, `Freeze`, `Moderate`, `Balanced`, `Maximum`), список винятків сайтів, перемикач позначки вивантажених вкладок (`rings`), пункт меню `Pin/Unpin tab`, стилі `.tab.pinned` і `.tab.discarded`, виправлення порядку вкладок у DOM при `pin`/`discard`.
   - Анімація запуску (`ui/index.html`, `ui/style.css`, `ui/view.js`): плавний splash-логотип `VESPER` при старті браузера (вимикається, якщо вимкнені анімації).
