@@ -1,0 +1,62 @@
+<Project ToolsVersion="Current" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <ProjectGuid>{1B7C019E-2ADC-4D42-8557-91206D528290}</ProjectGuid>
+    <Configuration Condition="'$(Configuration)'==''">Debug</Configuration>
+    <Platform Condition="'$(Platform)'==''">x64</Platform>
+    <PlatformTarget>x64</PlatformTarget>
+    <OutputType>WinExe</OutputType>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <RootNamespace>Vesper</RootNamespace>
+    <AssemblyName>Vesper</AssemblyName>
+    <ApplicationIcon>assets\Vesper.ico</ApplicationIcon>
+    <LangVersion>latest</LangVersion>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <DebugSymbols Condition="'$(Configuration)'=='Debug'">true</DebugSymbols>
+    <Optimize Condition="'$(Configuration)'=='Release'">true</Optimize>
+    <SdkPath>$(MSBuildProjectDirectory)\.build\sdk</SdkPath>
+    <FxPath>$(SystemRoot)\Microsoft.NET\Framework64\v4.0.30319</FxPath>
+    <FrameworkPathOverride Condition="!Exists('$(MSBuildProgramFiles32)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8\mscorlib.dll')">$(FxPath)</FrameworkPathOverride>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="src\App.cs"/>
+    <Compile Include="src\Motion.cs"/>
+    <Compile Include="src\Portrait.cs"/>
+    <Compile Include="src\Settings.cs"/>
+    <Compile Include="src\Wallpaper.cs"/>
+    <Compile Include="src\Angel.cs"/>
+    <Compile Include="src\Lifecycle.cs"/>
+    <EmbeddedResource Include="assets\mist.png"><LogicalName>mist.png</LogicalName></EmbeddedResource>
+    <Compile Include="src\Tabs.cs"/>
+    <Compile Include="src\Popups.cs"/>
+    <Compile Include="src\Profile.cs"/>
+    <Compile Include="src\Panels.cs"/>
+    <EmbeddedResource Include="src\Shell.xaml"><LogicalName>Shell.xaml</LogicalName></EmbeddedResource>
+    <EmbeddedResource Include="assets\night.png"><LogicalName>night.png</LogicalName></EmbeddedResource>
+    <EmbeddedResource Include="assets\Vesper.ico"><LogicalName>Vesper.ico</LogicalName></EmbeddedResource>
+    <None Include="README.md"/>
+    <None Include="build.ps1"/>
+    <None Include="tests\Verify.cs"/>
+    <None Include="tests\Speed.cs"/>
+    <None Include="tests\speed.ps1"/>
+    <None Include="tests\Audit.cs"/>
+    <None Include="tests\audit.ps1"/>
+    <Reference Include="System"/>
+    <Reference Include="System.Core"/>
+    <Reference Include="System.Drawing"/>
+    <Reference Include="System.Xml"/>
+    <Reference Include="System.Xaml"/>
+    <Reference Include="System.Runtime.Serialization"/>
+    <Reference Include="WindowsBase"><HintPath>$(FxPath)\WPF\WindowsBase.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="PresentationCore"><HintPath>$(FxPath)\WPF\PresentationCore.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="PresentationFramework"><HintPath>$(FxPath)\WPF\PresentationFramework.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="Microsoft.Web.WebView2.Core"><HintPath>$(SdkPath)\lib\net462\Microsoft.Web.WebView2.Core.dll</HintPath></Reference>
+    <Reference Include="Microsoft.Web.WebView2.Wpf"><HintPath>$(SdkPath)\lib\net462\Microsoft.Web.WebView2.Wpf.dll</HintPath></Reference>
+    <Content Include=".build\sdk\runtimes\win-x64\native\WebView2Loader.dll">
+      <Link>WebView2Loader.dll</Link><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+  <Target Name="EnsureWebView" BeforeTargets="ResolveReferences" Condition="!Exists('$(SdkPath)\lib\net462\Microsoft.Web.WebView2.Core.dll')">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\build.ps1&quot; -RestoreOnly"/>
+  </Target>
+</Project>
