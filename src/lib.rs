@@ -266,6 +266,8 @@ struct App {
     ui: Window,
     root: PathBuf,
     p: Profile,
+    vault: Vec<profile::VaultEntry>,
+    vault_unlocked: bool,
     writer: Option<Writer>,
     tabs: Vec<Tab>,
     closed: VecDeque<Link>,
@@ -425,7 +427,23 @@ impl App {
         t.discarded = false;
     }
 
+    unsafe fn send_vault(&self, denied: bool) {
+        let items: Vec<&profile::VaultEntry> = if self.vault_unlocked {
+            self.vault.iter().collect()
+        } else {
+            Vec::new()
+        };
+        self.post(json!({
+            "kind": "vault",
+            "unlocked": self.vault_unlocked,
+            "denied": denied,
+            "count": self.vault.len(),
+            "items": items
+        }));
+    }
+
     unsafe fn dismiss(&mut self) {
+        self.vault_unlocked = false;
         if !self.panel.is_empty() {
             self.panel.clear();
             self.post(json!({"kind": "dismiss"}));
@@ -833,13 +851,13 @@ impl App {
                         .and_then(|e| e.to_str())
                         .map(|s| s.to_ascii_lowercase())
                     {
-                        if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif")
+                        if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp")
                             && fs::metadata(&src).is_ok_and(|m| m.len() <= 64 * 1024 * 1024)
                         {
                             let dst = self.root.join("images").join(format!("custom.{ext}"));
                             if fs::copy(&src, &dst).is_ok() {
                                 self.p.prefs.custom = ext;
-                                self.p.prefs.wallpaper = 2;
+                                self.p.prefs.wallpaper = 4;
                                 self.changed();
                                 self.refresh();
                                 self.post(json!({"kind": "custom"}));
@@ -959,6 +977,65 @@ impl App {
             "notesChanged" => {
                 self.p.notes = s.chars().take(100000).collect();
                 self.changed();
+            }
+            "vault_status" => {
+                self.send_vault(false);
+            }
+            "vault_unlock" => {
+                if self.vault_unlocked || security::verify_windows_hello(self.ui.h) {
+                    self.vault_unlocked = true;
+                    self.send_vault(false);
+                } else {
+                    self.send_vault(true);
+                }
+            }
+            "vault_lock" => {
+                self.vault_unlocked = false;
+                self.send_vault(false);
+            }
+            "vault_save" => {
+                if !self.vault_unlocked {
+                    self.send_vault(true);
+                    return;
+                }
+                let site: String = v["site"].as_str().unwrap_or("").trim().chars().take(256).collect();
+                let username: String = v["username"].as_str().unwrap_or("").trim().chars().take(256).collect();
+                let password: String = v["password"].as_str().unwrap_or("").chars().take(512).collect();
+                if site.is_empty() || password.is_empty() {
+                    return;
+                }
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                if id != 0 {
+                    if let Some(entry) = self.vault.iter_mut().find(|e| e.id == id) {
+                        entry.site = site;
+                        entry.username = username;
+                        entry.password = password;
+                        entry.updated = now;
+                    }
+                } else if self.vault.len() < 500 {
+                    let next_id = self.vault.iter().map(|e| e.id).max().unwrap_or(0) + 1;
+                    self.vault.push(profile::VaultEntry {
+                        id: next_id,
+                        site,
+                        username,
+                        password,
+                        updated: now,
+                    });
+                }
+                let _ = profile::save_vault(&self.root, &self.vault);
+                self.send_vault(false);
+            }
+            "vault_delete" => {
+                if !self.vault_unlocked {
+                    self.send_vault(true);
+                    return;
+                }
+                self.vault.retain(|e| e.id != id);
+                let _ = profile::save_vault(&self.root, &self.vault);
+                self.send_vault(false);
             }
             "remove" => {
                 let list = if self.panel == "history" {
@@ -1496,10 +1573,13 @@ pub extern "C" fn RunWinMain(
             c_shell.as_ptr(),
         );
 
+        let vault = profile::load_vault(&root);
         let app = App {
             ui,
             root: root.clone(),
             p,
+            vault,
+            vault_unlocked: false,
             writer,
             tabs,
             closed: VecDeque::new(),

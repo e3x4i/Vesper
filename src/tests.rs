@@ -153,3 +153,49 @@ fn security_dpapi_profile_encryption_and_memory_history() {
     assert!(loaded.history.is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn vault_dpapi_themes_and_search_pos() {
+    let mut o = profile::Options::default();
+    o.theme = 3;
+    o.search_pos = 1;
+    o.wallpaper = 3;
+    o.sanitize();
+    assert_eq!(o.theme, 3);
+    assert_eq!(o.search_pos, 1);
+    assert_eq!(o.wallpaper, 3);
+
+    o.theme = 9;
+    o.search_pos = 9;
+    o.wallpaper = 4; // empty custom -> falls back to 0
+    o.sanitize();
+    assert_eq!(o.theme, 0);
+    assert_eq!(o.search_pos, 2);
+    assert_eq!(o.wallpaper, 0);
+
+    let root = std::env::temp_dir().join(format!(
+        "vesper-vault-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    let entries = vec![profile::VaultEntry {
+        id: 1,
+        site: "github.com".into(),
+        username: "e3x4i".into(),
+        password: "SuperSecretPassword!99".into(),
+        updated: 1700000000,
+    }];
+    profile::save_vault(&root, &entries).unwrap();
+    let raw = std::fs::read(root.join("vault.dpapi")).unwrap();
+    assert!(raw.starts_with(b"VSP1"));
+    assert!(!String::from_utf8_lossy(&raw).contains("SuperSecretPassword"));
+    let loaded = profile::load_vault(&root);
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].site, "github.com");
+    assert_eq!(loaded[0].password, "SuperSecretPassword!99");
+    let _ = std::fs::remove_dir_all(&root);
+}

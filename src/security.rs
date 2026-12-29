@@ -364,9 +364,71 @@ pub fn unprotect_bytes(data: &[u8]) -> Option<Vec<u8>> {
     Some(plain)
 }
 
-/// Prompts Windows Security / Windows Hello (PIN, biometrics or Windows password).
-/// Returns true if the user verified successfully.
+/// Prompts native Windows Hello ("Making sure it's you" — PIN, fingerprint, face, or Windows password)
+/// via WinRT `IUserConsentVerifierInterop::RequestVerificationForWindowAsync`, matching Chrome/Edge.
+/// Falls back to CredUI for the current Windows user if WinRT UserConsentVerifier is unavailable.
 pub unsafe fn verify_windows_hello(owner: windows_sys::Win32::Foundation::HWND) -> bool {
+    use windows::{
+        core::{factory, HSTRING},
+        Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier},
+        Win32::{
+            Foundation::HWND as WinHwnd,
+            System::{
+                Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED},
+                WinRT::IUserConsentVerifierInterop,
+            },
+        },
+    };
+
+    let hwnd_raw = owner as isize;
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done_bg = done.clone();
+    let handle = std::thread::spawn(move || -> Option<bool> {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let res = (|| -> windows::core::Result<UserConsentVerificationResult> {
+            let interop: IUserConsentVerifierInterop = factory::<UserConsentVerifier, _>()?;
+            let msg = HSTRING::from("VESPER is trying to unlock your saved passwords.");
+            let op: windows_future::IAsyncOperation<UserConsentVerificationResult> =
+                interop.RequestVerificationForWindowAsync(WinHwnd(hwnd_raw as *mut c_void), &msg)?;
+            op.join()
+        })();
+        CoUninitialize();
+        done_bg.store(true, Ordering::Release);
+        match res {
+            Ok(UserConsentVerificationResult::Verified) => Some(true),
+            Ok(
+                UserConsentVerificationResult::DeviceNotPresent
+                | UserConsentVerificationResult::NotConfiguredForUser
+                | UserConsentVerificationResult::DisabledByPolicy,
+            ) => None, // fall back to CredUI
+            Ok(_) => Some(false), // Canceled / RetriesExhausted / Busy
+            Err(_) => None,
+        }
+    });
+
+    // Pump Windows messages on the UI thread while Windows Hello modal is displayed
+    // so the browser window stays responsive and paints cleanly behind the prompt.
+    while !done.load(Ordering::Acquire) {
+        let mut msg: windows_sys::Win32::UI::WindowsAndMessaging::MSG = std::mem::zeroed();
+        while windows_sys::Win32::UI::WindowsAndMessaging::PeekMessageW(
+            &mut msg,
+            null_mut(),
+            0,
+            0,
+            windows_sys::Win32::UI::WindowsAndMessaging::PM_REMOVE,
+        ) != 0
+        {
+            windows_sys::Win32::UI::WindowsAndMessaging::TranslateMessage(&msg);
+            windows_sys::Win32::UI::WindowsAndMessaging::DispatchMessageW(&msg);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(12));
+    }
+
+    if let Ok(Some(verified)) = handle.join() {
+        return verified;
+    }
+
+    // Fallback: CredUI for current Windows user only (no generic empty username box)
     let caption = crate::native::wide("VESPER Security");
     let message = crate::native::wide("Verify your identity to unlock VESPER.");
     let info = CredUiInfoW {
@@ -380,7 +442,7 @@ pub unsafe fn verify_windows_hello(owner: windows_sys::Win32::Foundation::HWND) 
     let mut out_buf: *mut c_void = null_mut();
     let mut out_size: u32 = 0;
     let mut save: i32 = 0;
-    // CREDUIWIN_GENERIC (0x1) | CREDUIWIN_ENUMERATE_CURRENT_USER (0x200)
+    // CREDUIWIN_ENUMERATE_CURRENT_USER (0x200)
     let res = CredUIPromptForWindowsCredentialsW(
         &info,
         0,
@@ -390,10 +452,9 @@ pub unsafe fn verify_windows_hello(owner: windows_sys::Win32::Foundation::HWND) 
         &mut out_buf,
         &mut out_size,
         &mut save,
-        0x201,
+        0x200,
     );
     if !out_buf.is_null() {
-        // Zero credential buffer before freeing.
         std::ptr::write_bytes(out_buf as *mut u8, 0, out_size as usize);
         CoTaskMemFree(out_buf);
     }

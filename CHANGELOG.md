@@ -1,5 +1,14 @@
 # Vesper changelog
 
+## [0.6.0] - 2026-12-29
+
+### Added
+- **Password Manager with Windows Hello**: Local DPAPI-encrypted password vault (ault.dpapi) unlocked via native WinRT UserConsentVerifier ("Making sure it's you" PIN / biometrics, matching Chrome/Edge). Includes search, add/edit/delete, 18-character password generator, one-click copy, and auto-lock on close.
+- **Redesigned Settings**: Spacious glass modal (940×660), SVG sidebar navigation with active indicator, section descriptions, and 2-column shortcuts grid.
+- **4 Themes (2 Dark · 2 Light)**: Graphite (Dark), Obsidian (Dark), Cloud (Light), and Alabaster (Light).
+- **4 Animated Start-Page Scenes**: Signature **Mist** plus newly imported **Ember** (embers & snow), **Paper** (floating petals), and **Veil** (mist & birds), replacing Eclipse.
+- **Movable Start Page Layout**: Visual Left / Center / Right selectors in Settings → Home for both the **Search Bar** and **Clock**.
+- **Upgraded Native Installer (Vesper-Setup-0.6.0.exe)**: Automatic Install / Update / Repair modes (detects existing 0.4.4 / 0.5.0 installations), folder picker (Change), vector Vesper logo over smooth gradient, and 100% completion checkmark.
 ## 0.5.0 — Native CEF (Stable)
 
 ### What changed since 0.5.0 pre-release

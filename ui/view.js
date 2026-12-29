@@ -12,16 +12,18 @@ const send=(action,value,id,extra={})=>api.postMessage({action,value,id,...extra
 const logo='<svg viewBox="12 43 234 175" fill="currentColor"><path d="M12,43 L66,43 L132,169 L106,218 Z M116,218 L202,43 L246,43 L157,218 Z M90,43 L165,43 L131,109 Z"/></svg>';
 const esc=s=>String(s??'').replace(/[&<>"]/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[x]));
 const glyph=n=>`<i aria-hidden="true">&#x${n};</i>`;
-const engines=['Google','DuckDuckGo','Bing'],walls=['Mist','Eclipse','Custom'];
+const engines=['Google','DuckDuckGo','Bing'],walls=['Mist','Ember','Paper','Veil','Custom'];
+const wallFiles=['mist.png','ember.jpg','paper.jpg','veil.jpg'];
 const addr=$('#address'),query=$('#query'),body=document.body,strip=$('#strip'),sky=$('#sky');
 let state={},prefs={},panel='',category=0,menuId=0,library={},customStamp=0,quickKey='',ready=false,frameId=0,paused=true,lastTime=0,time=0;
+let vault={unlocked:false,denied:false,count:0,items:[]},vaultFilter='',vaultEditing=null,vaultShown=new Set();
 const icons=new Map(),drafts=new Map();
 const brand=host=>{
  const parts=logos[host.replace(/^www\./,'')];
  if(!Array.isArray(parts))return glyph('e774');
- return '<svg viewBox="0 0 24 24">'+parts.map(([c,d])=>`<path fill="${prefs.theme?(host.includes('youtube')&&c=='White'?'var(--bg)':'currentColor'):c}" fill-rule="evenodd" d="${d}"/>`).join('')+'</svg>'
+ return '<svg viewBox="0 0 24 24">'+parts.map(([c,d])=>`<path fill="${prefs.theme>=2?(host.includes('youtube')&&c=='White'?'var(--bg)':'currentColor'):c}" fill-rule="evenodd" d="${d}"/>`).join('')+'</svg>'
 };
-const wall=i=>i===2?(prefs.custom?`https://vesper.internal/local/custom.${prefs.custom}?v=${customStamp}`:''):`https://vesper.internal/builtin/${i?'night':'mist'}.png`;
+const wall=i=>i===4?(prefs.custom?`https://vesper.internal/local/custom.${prefs.custom}?v=${customStamp}`:''):`https://vesper.internal/builtin/${wallFiles[i]||'mist.png'}`;
 const action=k=>$('[data-act="'+k+'"]');
 $$('.brand').forEach(x=>x.innerHTML=logo);
 const svgPaths={
@@ -41,6 +43,10 @@ const svgPaths={
  full:'<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
  notes:'<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h4"/>',
  palette:'<circle cx="12" cy="12" r="8"/><circle cx="9.5" cy="9.5" r="1"/><circle cx="14.5" cy="9.5" r="1"/><circle cx="9.5" cy="14.5" r="1"/>',
+ key:'<circle cx="8" cy="15" r="4"/><path d="M10.85 12.15L19 4m-3 3l2 2m-4.5-0.5l2 2"/>',
+ spark:'<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
+ tabs:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M9 5v5"/>',
+ kbd:'<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/>',
  settings:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
  quit:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>'
 };
@@ -56,7 +62,7 @@ function applyIcons(loading,saved){
  if(star)star.innerHTML=pack===0?(saved?'&#xe735;':'&#xe734;'):svgIcon('bookmark');
 }
 function theme(){
- body.dataset.theme=prefs.theme;body.dataset.wall=prefs.wallpaper;body.dataset.icons=prefs.icon_pack??1;
+ body.dataset.theme=prefs.theme;body.dataset.wall=prefs.wallpaper;body.dataset.pos=prefs.search_pos??2;body.dataset.clockPos=prefs.clock_pos??2;body.dataset.icons=prefs.icon_pack??1;
  body.classList.toggle('off',!prefs.transitions||!prefs.motion);
  body.style.setProperty('--accent',prefs.accent);
  let [r,g,b]=prefs.accent.slice(1).match(/../g).map(v=>parseInt(v,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
@@ -139,27 +145,75 @@ function clock(){
 }
 clock();setInterval(clock,15000);
 const canvas=$('#motion'),g=canvas.getContext('2d'),flakes=Array.from({length:86},()=>[Math.random(),Math.random(),Math.random()]);
+const points=Array.from({length:160},()=>[Math.random()*Math.PI*2,Math.random()-.5,Math.random(),Math.random()]);
+const wrapMod=(n,size)=>((n%size)+size)%size;
+function atmosphere(w,h,kind){
+ g.save();
+ const count=kind===1?160:kind===2?34:56;
+ if(kind===3){
+  for(let i=0;i<6;i++){
+   const cx=w*(.5+.55*Math.sin(time*.12+i*2.1));
+   const cy=h*(.3+.11*i+.05*Math.cos(time*.24+i));
+   g.save();g.translate(cx,cy);g.scale(w*.55,h*.22);
+   const fog=g.createRadialGradient(0,0,0,0,0,1);
+   fog.addColorStop(0,'#f6faff88');fog.addColorStop(1,'#f6faff00');
+   g.fillStyle=fog;g.fillRect(-1,-1,2,2);g.restore()
+  }
+  g.strokeStyle='#333b48';g.lineWidth=1.3;g.lineCap='round';
+  for(let i=0;i<7;i++){
+   const bx=wrapMod(time*19-i*21+w*.33,w*.63+140)-60;
+   const by=h*(.29+.015*Math.sin(time+i))+(i%2?1:-1)*i*6;
+   const wing=4*Math.sin(time*5+i*2);
+   g.globalAlpha=.63*(1-i*.07)*Math.max(0,Math.min(1,(w*.52-bx)/90));
+   g.beginPath();g.moveTo(bx-7,by-wing);g.quadraticCurveTo(bx-2,by-3,bx,by);g.quadraticCurveTo(bx+2,by-3,bx+7,by-wing);g.stroke()
+  }
+ }
+ for(let i=0;i<count;i++){
+  const [a,b,c,f]=points[i],speed=12+f*32;
+  const px=wrapMod(w*c+Math.sin(a+time*.72)*14+time*(kind===2?14:6),w);
+  const py=wrapMod(h*(b+.5)+time*speed*(kind===1?1:.44),h);
+  const opacity=Math.max(0,Math.min(1,(h-py)/70,py/65,(w*.88-px)/100));
+  if(!opacity)continue;
+  g.save();g.translate(px,py);g.globalAlpha=opacity*(.32+.5*f);
+  if(kind===2){
+   g.rotate(time*.8+a);g.scale(.45+f,.4+.55*Math.sin(time+a));
+   g.fillStyle=i%3?'#606675':'#b77784';
+   g.beginPath();g.moveTo(-6,0);g.bezierCurveTo(-1,-5,5,-4,7,0);g.quadraticCurveTo(0,6,-6,0);g.fill()
+  }else{
+   g.fillStyle=kind===1&&i%6===0?'#ff9473':'white';
+   if(kind===1&&i%6===0){g.shadowBlur=9;g.shadowColor='#ff3b12'}
+   g.beginPath();g.arc(0,0,.45+f*f*2.3,0,7);g.fill()
+  }
+  g.restore()
+ }
+ g.restore()
+}
 function scene(){
  cancelAnimationFrame(frameId);
  const visible=!state.url&&!state.min;
  if(!visible){if(sky.hasAttribute('src'))sky.removeAttribute('src');if(canvas.width>1){canvas.width=1;canvas.height=1}return}
  let src=wall(prefs.wallpaper);
- if(sky.getAttribute('src')!==src){sky.src=src;return}
- if(!sky.naturalWidth)return;
- const w=sky.clientWidth,h=sky.clientHeight;
+ if(!src){
+   if(sky.hasAttribute('src'))sky.removeAttribute('src');
+   sky.style.visibility='hidden';
+ }else{
+   if(sky.getAttribute('src')!==src){sky.src=src;return}
+   if(!sky.naturalWidth)return;
+   sky.style.visibility='visible';
+ }
+ const w=sky.clientWidth||$('#scene').clientWidth,h=sky.clientHeight||$('#scene').clientHeight;
  if(!w||!h)return;
  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
  g.clearRect(0,0,w,h);
  paused=!!panel||!prefs.motion;
- const gif=prefs.wallpaper===2&&prefs.custom==='gif';
- sky.style.visibility='visible';
+ const gif=prefs.wallpaper===4&&prefs.custom==='gif';
  if(gif&&(paused||!prefs.character)){
     const scale=Math.max(w/sky.naturalWidth,h/sky.naturalHeight);
     const width=scale*sky.naturalWidth,height=scale*sky.naturalHeight;
     g.drawImage(sky,(w-width)/2,(h-height)/2,width,height);
     sky.style.visibility='hidden'
  }
- if(!paused&&(prefs.weather||prefs.character&&prefs.wallpaper!==2)){lastTime=performance.now();frameId=requestAnimationFrame(frame)}
+ if(!paused&&(prefs.weather||prefs.character&&prefs.wallpaper===0)){lastTime=performance.now();frameId=requestAnimationFrame(frame)}
 }
 sky.onload=scene;
 function frame(t){
@@ -167,57 +221,58 @@ function frame(t){
  if(t-lastTime<32)return;
  time+=Math.min(80,t-lastTime)/1000;lastTime=t;
  const w=canvas.width,h=canvas.height,mist=prefs.wallpaper===0;
- if(prefs.wallpaper===2&&prefs.custom==='gif'&&!prefs.character){if(!prefs.weather)return;g.drawImage(sky,0,0,w,h)}
+ if(prefs.wallpaper===4&&prefs.custom==='gif'&&!prefs.character){if(!prefs.weather)return;g.drawImage(sky,0,0,w,h)}
  else g.clearRect(0,0,w,h);
- if(prefs.character&&prefs.wallpaper<2){
+ if(prefs.wallpaper>=1&&prefs.wallpaper<=3){if(prefs.weather)atmosphere(w,h,prefs.wallpaper);return}
+ if(prefs.character&&mist&&sky.naturalWidth){
     let width=sky.naturalWidth,height=sky.naturalHeight,scale=Math.max(w/width,h/height);
-    g.save();g.translate((w-width*scale)*(mist?.2:.72),(h-height*scale)*(mist?.16:.36));g.scale(scale,scale);
-    const colors={pencil:'#151518c7',hairShade:'#74757b80',pearl:'#fff0efba',violet:'#70528099',lilac:'#e0cafa99',copper:'#ffa69c9a'};
+    g.save();g.translate((w-width*scale)*.2,(h-height*scale)*.16);g.scale(scale,scale);
+    const colors={pencil:'#151518c7',hairShade:'#74757b80'};
     for(let [color,x,y,x1,y1,x2,y2,x3,y3,b,s,p] of curves){
-        if((x<700)!==mist)continue;
+        if(x>=700)continue;
         let wind=s*(Math.sin(time*1.4+p)+.23*Math.sin(time*3.1+p));
         g.beginPath();g.moveTo(x,y);
-        g.bezierCurveTo(x1,y1,x2+(mist?wind:0),y2+(mist?0:wind*.5),x3+(mist?wind:0),y3+(mist?0:wind));
-        g.bezierCurveTo(x2+(mist?wind:0),y2+b+(mist?0:wind*.5),x1,y1+b,x,y);
-        g.fillStyle=colors[color]||'#c4b3dd66';g.fill()
+        g.bezierCurveTo(x1,y1,x2+wind,y2,x3+wind,y3);
+        g.bezierCurveTo(x2+wind,y2+b,x1,y1+b,x,y);
+        g.fillStyle=colors[color]||'#151518c7';g.fill()
     }
     let u=Math.max(0,1-Math.abs((time%5.3)-3.5)/.135);
-    if(mist){
-      g.save();g.translate(293,170);g.rotate(-.49);g.scale(1,.5);let halo=g.createRadialGradient(0,0,0,0,0,98);
-      halo.addColorStop(0,'#eef6ff44');halo.addColorStop(1,'#eef6ff00');g.globalAlpha=.55+.25*Math.sin(time*1.3);g.fillStyle=halo;g.fillRect(-100,-100,200,200);g.restore();
-      for(let i=0;i<5;i++){let x=55+i*34,y=719+Math.sin(i*.68)*50,wind=10*Math.sin(time*1.4-i*.3);
-        g.beginPath();g.moveTo(x+96,622+i*9);g.bezierCurveTo(x+55,669+i*6,x+46,y+wind-10,x-8,y+wind);g.bezierCurveTo(x+3,y+wind+2,x+44,y-6,x+69,y-38);g.strokeStyle='#111214c0';g.lineWidth=1;g.stroke()}
-    }
+    g.save();g.translate(293,170);g.rotate(-.49);g.scale(1,.5);let halo=g.createRadialGradient(0,0,0,0,0,98);
+    halo.addColorStop(0,'#eef6ff44');halo.addColorStop(1,'#eef6ff00');g.globalAlpha=.55+.25*Math.sin(time*1.3);g.fillStyle=halo;g.fillRect(-100,-100,200,200);g.restore();
+    for(let i=0;i<5;i++){let x=55+i*34,y=719+Math.sin(i*.68)*50,wind=10*Math.sin(time*1.4-i*.3);
+      g.beginPath();g.moveTo(x+96,622+i*9);g.bezierCurveTo(x+55,669+i*6,x+46,y+wind-10,x-8,y+wind);g.bezierCurveTo(x+3,y+wind+2,x+44,y-6,x+69,y-38);g.strokeStyle='#111214c0';g.lineWidth=1;g.stroke()}
     if(u>0){
      g.globalAlpha=Math.min(1,u*4);g.beginPath();
-     if(mist){g.moveTo(329,330);g.bezierCurveTo(337,319,351,320,363,325);g.lineTo(355,328+27*u);g.quadraticCurveTo(346,321+41*u,331,335+20*u)}
-     else{g.moveTo(1194,353);g.bezierCurveTo(1189,337,1180,328,1199,318);g.bezierCurveTo(1217,313,1244,323,1243,341);g.bezierCurveTo(1218+7*u,324+29*u,1200+3*u,310+44*u,1194,353)}
-     g.fillStyle=mist?'#74767b':'#ba8893';g.fill();g.beginPath();
-     if(mist){g.moveTo(329,335+15*u);g.bezierCurveTo(341,323+35*u,352,323+31*u,361,329+17*u)}
-     else{g.moveTo(1194,353);g.bezierCurveTo(1200+3*u,310+44*u,1218+7*u,324+29*u,1243,341)}
+     g.moveTo(329,330);g.bezierCurveTo(337,319,351,320,363,325);g.lineTo(355,328+27*u);g.quadraticCurveTo(346,321+41*u,331,335+20*u);
+     g.fillStyle='#74767b';g.fill();g.beginPath();
+     g.moveTo(329,335+15*u);g.bezierCurveTo(341,323+35*u,352,323+31*u,361,329+17*u);
      g.lineWidth=2.75;g.strokeStyle='#17101d';g.stroke()
     }
     g.restore()
  }
  if(prefs.weather){
-    g.save();g.fillStyle='white';
+    g.save();g.fillStyle=prefs.theme>=2?'#4a5568':'white';
     for(const [a,b,c] of flakes){
-      g.beginPath();g.globalAlpha=mist?.14+c*.4:.18+.17*Math.sin(c*200+time);
+      g.beginPath();g.globalAlpha=mist?.14+c*.4:.12+.14*Math.sin(c*200+time);
       g.arc(a*w+(mist?Math.sin(time*.55+b*88)*14:0),mist?(b*h+time*(18+c*24))%h:b*h,.55+c*1.15,0,7);g.fill()
     }
-    if(!mist){
-        let f=(time%3.3)/1.12;
-        if(f<1){g.globalAlpha=Math.sin(f*Math.PI);let x=w*(.72-.34*f-.14*Math.sin(Math.floor(time/3.3)*5)),y=h*(.04+.36*f);
-        let grad=g.createLinearGradient(x,y,x+140,y-80);grad.addColorStop(0,'#fff');grad.addColorStop(1,'#ffccd000');
-        g.beginPath();g.moveTo(x,y);g.lineTo(x+140,y-80);g.strokeStyle=grad;g.lineWidth=1.5;g.stroke()}
-    }g.restore()
+    g.restore()
  }
 }
 window.onresize=()=>{fit();if(ready)scene()};
 
-const sections=['Appearance','Home','Animations','Tabs','Privacy & Security','Keyboard shortcuts'];
-const names=['e790','e80f','e768','e8fd','e83d','e765'];
-const terms=['browser theme light black white dark graphite toolbar icons fluent minimal line soft bold accent color colour background wallpaper custom image gif png jpg mist eclipse','search engine google bing duckduckgo clock time date edit shortcuts notes','enable animations individual effects character GIF playback snow shooting stars weather interface transitions','speed performance preload restore startup sleep memory saver discard freeze pinned exceptions always active sites background tabs tray minutes never','privacy security https only ssl adblock ads trackers tracking prevention encrypt profile dpapi history memory windows hello lock pin camera microphone geolocation location notifications downloads','keyboard hotkeys keys shortcuts'];
+const sections=['Appearance','Home','Animations','Tabs & Memory','Passwords','Privacy & Security','Shortcuts'];
+const secIcons=['palette','home','spark','tabs','key','shield','kbd'];
+const secSubs=[
+  'Themes, toolbar icon style, accent color, and start page scenes.',
+  'Search engine, start page search alignment, clock, and shortcuts.',
+  'Control motion, live wallpaper effects, and interface transitions.',
+  'Session restore, system tray behavior, and Memory Saver.',
+  'Local DPAPI-encrypted password vault protected by Windows Hello.',
+  'Profile encryption, HTTPS-Only, AdBlock, trackers, and permissions.',
+  'Global keyboard shortcuts that work in both the UI and web pages.'
+];
+const terms=['browser theme graphite obsidian cloud alabaster light black white dark toolbar icons fluent minimal line soft bold accent color background wallpaper custom image gif png jpg webp mist ember paper veil','search engine google bing duckduckgo position alignment left center right clock position time date edit shortcuts notes','enable animations individual effects character GIF playback snow weather interface transitions','speed performance preload restore startup sleep memory saver discard freeze pinned exceptions always active sites background tabs tray minutes never','passwords manager vault logins credentials windows hello pin unlock generator dpapi','privacy security https only ssl adblock ads trackers tracking prevention encrypt profile dpapi history memory windows hello lock pin camera microphone geolocation location notifications downloads','keyboard hotkeys keys shortcuts'];
 const hotkeys=[['New tab','Ctrl + T'],['Close tab','Ctrl + W / Ctrl + F4'],['Reopen closed tab','Ctrl + Shift + T'],['Next or previous tab','Ctrl + Tab / Ctrl + Shift + Tab'],['Select by number','Ctrl + 1 … 9'],['Address bar','Ctrl + L / Alt + D / F6'],['History','Ctrl + H'],['Downloads','Ctrl + J'],['Bookmark this page','Ctrl + D'],['Bookmarks','Ctrl + Shift + O'],['Reload','Ctrl + R / F5'],['Reload without cache','Ctrl + Shift + R'],['Zoom','Ctrl + plus, minus, 0'],['Back or forward','Alt + ← / Alt + →'],['Home','Alt + Home'],['Full screen','F11'],['Settings','Ctrl + ,'],['Close window','Alt + F4']];
 const palette=['#C0CCDE','#AC9AFF','#F3A1C2','#FF976F','#F3C65F','#69CEAE','#6DB5FF'];
 const html=(el,txt)=>{el.innerHTML=txt};
@@ -226,39 +281,125 @@ const opt=(k,label,primary=false)=>`<button class="${primary?'primary':'option'}
 const choices=(k,labels,vals=[0,1,2])=>`<div class="choices">${labels.map((l,i)=>`<button class="choice ${prefs[k]===vals[i]?'selected':''}" data-pref="${k}" data-val="${vals[i]}">${l}</button>`).join('')}</div>`;
 const toggle=(k,l)=>`<div class="row">${l}<button class="toggle ${prefs[k]?'chosen':''}" data-pref="${k}" role="switch" aria-checked="${prefs[k]}" aria-label="${l}"></button></div>`;
 const info=t=>'<p>'+esc(t)+'</p>';
+function genPassword(){
+ const chars='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*-_';
+ const a=new Uint32Array(18);crypto.getRandomValues(a);
+ return Array.from(a,v=>chars[v%chars.length]).join('');
+}
 function set(k,v){
  prefs={...prefs,[k]:v};theme();send('options',prefs);if(panel==='settings')page(false)
 }
 function page(transition=true){
  const needle=$('#filter').value.trim().toLowerCase();
- let matches=sections.map((s,i)=>[s,terms[i],i===5?hotkeys.flat().join(' '):''].join(' ').toLowerCase().includes(needle));
+ let matches=sections.map((s,i)=>[s,terms[i],i===6?hotkeys.flat().join(' '):''].join(' ').toLowerCase().includes(needle));
  if(!matches[category])category=matches.indexOf(true);
- $('#sections').innerHTML=sections.map((s,i)=>matches[i]?`<button class="${category===i?'chosen':''}" data-page="${i}">${glyph(names[i])}${s}</button>`:'').join('');
+ $('#sections').innerHTML=sections.map((s,i)=>matches[i]?`<button class="${category===i?'chosen':''}" data-page="${i}">${svgIcon(secIcons[i])}<span>${s}</span></button>`:'').join('');
  const box=$('#options');$('h2').textContent=sections[category]||'No matching settings';
+ let sub=$('.subhead');if(!sub){sub=document.createElement('p');sub.className='subhead';$('h2').after(sub)}
+ sub.textContent=secSubs[category]||'';
  if(transition)$('article').scrollTop=0;
  if(category===0){
-    const mini=[['#1d1f24','#555861'],['#000','#333336'],['#f9fafd','#b8c0d4']];
+    const themes=[
+      ['Graphite','Dark','#1e2027','#4d5364'],
+      ['Obsidian','Dark','#07080b','#2e323d'],
+      ['Cloud','Light','#f5f7fb','#b8c2d6'],
+      ['Alabaster','Light','#f4f0e8','#c9beae']
+    ];
+    const wallGrads=[
+      '',
+      'linear-gradient(135deg,#1f2940,#080a10)',
+      'linear-gradient(135deg,#ffffff,#cfd9ec)',
+      'linear-gradient(135deg,#fffdf8,#dfd2be)',
+      ''
+    ];
     const pick=(k,i)=>prefs[k]===i?' picked':'';
-    box.innerHTML=card('Browser theme','<div class="choices">'+['Graphite','Black','Light'].map((name,i)=>`<button class="choice theme${pick('theme',i)}" data-pref="theme" data-val="${i}"><div class="mini" style="--mini:${mini[i][0]};--bar:${mini[i][1]}"></div>${name}</button>`).join('')+'</div>')+
+    box.innerHTML=card('Browser theme (2 Dark · 2 Light)','<div class="theme-grid">'+themes.map(([name,kind,m,b],i)=>`<button class="choice theme${pick('theme',i)}" data-pref="theme" data-val="${i}"><div class="mini" style="--mini:${m};--bar:${b}"></div><div class="theme-foot"><span>${name}</span><em>${kind}</em></div></button>`).join('')+'</div>')+
     card('Toolbar icons',choices('icon_pack',['Fluent','Minimal Line','Soft Bold'],[0,1,2])+info('Changes the icon style on the top bar immediately.'))+
     card('Accent color','<div class="choices">'+palette.map(c=>`<button class="color${pick('accent',c)}" style="background:${c}" title="${c}" data-pref="accent" data-val="${c}"></button>`).join('')+`<div id="hex"><input value="${prefs.accent}" maxlength="7" aria-label="Hex color"><button id="hexApply" title="Apply color">&#xe73e;</button></div></div>`)+
-    card('','<div class="row" style="margin:-6px 0 6px"><h3>New tab wallpaper</h3>'+opt('pick','Choose file…')+'</div><div class="choices">'+walls.map((n,i)=>`<button class="choice wall${pick('wallpaper',i)}" data-pref="wallpaper" data-val="${i}">${wall(i)?'<img alt="" src="'+wall(i)+'">':glyph('e710')}<span>${n}</span></button>`).join('')+'</div>');
+    card('','<div class="row" style="margin:-6px 0 10px"><h3>New tab scenes</h3>'+opt('pick','Choose file…')+'</div><div class="wall-grid">'+walls.map((n,i)=>{
+      const src=wall(i);
+      const inner=src?`<img alt="" src="${src}">`:glyph('e710');
+      return `<button class="choice wall${pick('wallpaper',i)}" data-pref="wallpaper" data-val="${i}">${inner}<span>${n}</span></button>`;
+    }).join('')+'</div>'+info('2 dark scenes (Mist, Ember) and 2 light scenes (Paper, Veil), plus Custom PNG/JPEG/GIF/WebP.'));
     let input=$('#hex input');
     $('#hexApply').onclick=()=>{let c=input.value.toUpperCase();if(/^#[0-9A-F]{6}$/.test(c))set('accent',c);else{input.select();input.style.color='#ff8477'}};
     input.onkeydown=e=>{if(e.key==='Enter')$('#hexApply').click()}
- }else if(category===1)box.innerHTML=card('Default search engine',choices('engine',engines))+card('On the home page',toggle('clock','Clock and date')+'<div class="choices">'+opt('links','Edit shortcuts')+opt('notes','Open notes')+'</div>');
- else if(category===2)box.innerHTML=card('',toggle('motion','Enable animations'))+card('Individual effects',toggle('character','Character and GIF playback')+toggle('weather','Snow or shooting stars')+toggle('transitions','Interface transitions'));
- else if(category===3){
+ }else if(category===1){
+    const curPos=prefs.search_pos??2;
+    const curClk=prefs.clock_pos??2;
+    const posLabels=[['Left','p0'],['Center','p1'],['Right','p2']];
+    box.innerHTML=
+      card('Search bar alignment','<div class="pos-grid">'+posLabels.map(([lbl,cls],i)=>`<button class="choice pos-card${curPos===i?' picked':''}" data-pref="search_pos" data-val="${i}"><div class="pos-mini ${cls}"></div><span>${lbl}</span></button>`).join('')+'</div>'+info('Move the VESPER wordmark, search box, and shortcuts to the left, center, or right of the start page.'))+
+      card('Clock position','<div class="pos-grid">'+posLabels.map(([lbl,cls],i)=>`<button class="choice pos-card${curClk===i?' picked':''}" data-pref="clock_pos" data-val="${i}"><div class="pos-mini clk ${cls}"></div><span>${lbl}</span></button>`).join('')+'</div>'+toggle('clock','Show clock and date'))+
+      card('Default search engine',choices('engine',engines))+
+      card('Shortcuts & notes','<div class="choices">'+opt('links','Edit shortcuts')+opt('notes','Open notes')+'</div>');
+ }else if(category===2){
+    box.innerHTML=card('',toggle('motion','Enable animations'))+card('Individual effects',toggle('character','Character and GIF playback')+toggle('weather','Snow and ambient particles')+toggle('transitions','Interface transitions'));
+ }else if(category===3){
     const modes=['off','freeze','moderate','balanced','maximum'];
-    const about={off:'Background tabs stay fully live. Only the WebView2 low-memory hint is used.',freeze:'Pauses background scripts after the chosen delay. The page stays in memory, so RAM may not drop.',moderate:'Closes the page of a tab unused for 1 hour (15 min under memory pressure). Selecting the tab reloads it.',balanced:'Closes the page of a tab unused for 30 min (5 min under memory pressure). Selecting the tab reloads it.',maximum:'Closes the page of a tab unused for 10 min (1 min under memory pressure). Selecting the tab reloads it.'};
+    const about={off:'Background tabs stay fully live.',freeze:'Pauses background scripts after the chosen delay. The page stays in memory, so RAM may not drop.',moderate:'Closes the page of a tab unused for 1 hour (15 min under memory pressure). Selecting the tab reloads it.',balanced:'Closes the page of a tab unused for 30 min (5 min under memory pressure). Selecting the tab reloads it.',maximum:'Closes the page of a tab unused for 10 min (1 min under memory pressure). Selecting the tab reloads it.'};
     const list=prefs.exceptions||[];
     box.innerHTML=card('',toggle('restore','Restore tabs on startup')+toggle('preload','Preload a web tab')+toggle('tray','Minimize to system tray on close')+info('Keeps one blank web tab ready on the home page. It is released after 45 seconds of inactivity.'))+
-    card('Memory saver',choices('saver',['Off','Freeze','Moderate','Balanced','Maximum'],modes)+info(about[prefs.saver]||about.balanced)+(prefs.saver==='freeze'?choices('sleep',['1 min','5 min','15 min','Never'],[1,5,15,0]):'')+info('Pinned tabs, the current tab and tabs with audio, camera, microphone, screen sharing, downloads, unsent form input or a submitted form are kept. Back and forward history of a closed page is lost.')+toggle('rings','Mark tabs whose page was closed'))+
+    card('Memory saver',choices('saver',['Off','Freeze','Moderate','Balanced','Maximum'],modes)+info(about[prefs.saver]||about.balanced)+(prefs.saver==='freeze'?choices('sleep',['1 min','5 min','15 min','Never'],[1,5,15,0]):'')+info('Pinned tabs, the current tab and tabs with audio, camera, microphone, screen sharing, downloads, unsent form input or a submitted form are kept.')+toggle('rings','Mark tabs whose page was closed'))+
     card('Always keep these sites active','<div id="hex" class="site"><input id="siteInput" maxlength="253" placeholder="example.com" aria-label="Site to keep active"><button id="siteAdd" title="Add site">&#xe710;</button></div><p id="warning"></p>'+(list.length?list.map(s=>`<div class="row">${esc(s)}<button class="remove" data-site="${esc(s)}" title="Remove ${esc(s)}">&#xe711;</button></div>`).join(''):info('No sites yet. Subdomains are included.')));
     const input=$('#siteInput'),add=()=>{if(input.value.trim())send('exception',input.value.trim())};
     $('#siteAdd').onclick=add;input.onkeydown=e=>{if(e.key==='Enter')add()};
- }
- else if(category===4){
+ }else if(category===4){
+    if(!vault.unlocked){
+      box.innerHTML=card('',
+        `<div class="vault-lock">`+
+        `<div class="vault-ico">${svgIcon('key')}</div>`+
+        `<h3>Password vault is locked</h3>`+
+        `<p>${vault.count?vault.count+' saved credential'+(vault.count===1?'':'s')+' encrypted locally with Windows DPAPI.':'Store website logins locally encrypted with Windows DPAPI.'} Verify with Windows Hello to view or manage passwords.</p>`+
+        (vault.denied?'<p style="color:var(--danger)">Windows Hello verification was cancelled.</p>':'')+
+        `<button class="primary" id="vUnlock">Unlock with Windows Hello</button>`+
+        `</div>`
+      );
+      $('#vUnlock').onclick=()=>send('vault_unlock');
+    }else{
+      const q=vaultFilter.trim().toLowerCase();
+      const rows=vault.items.filter(it=>(it.site+' '+it.username).toLowerCase().includes(q));
+      const formHtml=vaultEditing?
+        `<div class="vault-form">`+
+        `<input id="vSite" placeholder="Website or app (e.g. github.com)" value="${esc(vaultEditing.site||'')}">`+
+        `<input id="vUser" placeholder="Username or email" value="${esc(vaultEditing.username||'')}">`+
+        `<div class="vault-pass-row"><input id="vPass" placeholder="Password" value="${esc(vaultEditing.password||'')}"><button class="option" type="button" id="vGen" style="flex:none;padding:0 12px">Generate</button></div>`+
+        `<div class="vault-form-act"><button class="option" type="button" id="vCancel" style="flex:none">Cancel</button><button class="primary" type="button" id="vSave" style="flex:none">Save</button></div>`+
+        `</div>`:'';
+      const listHtml=rows.length?rows.map(it=>{
+        const shown=vaultShown.has(it.id);
+        return `<div class="vitem"><div class="vmeta"><b>${esc(it.site)}</b><span>${esc(it.username||'No username')}</span><code>${shown?esc(it.password):'••••••••••••'}</code></div>`+
+          `<div class="vacts"><button data-vact="show" data-vid="${it.id}">${shown?'Hide':'Show'}</button><button data-vact="copy" data-vid="${it.id}">Copy</button><button data-vact="edit" data-vid="${it.id}">Edit</button><button class="del" data-vact="del" data-vid="${it.id}">Delete</button></div></div>`;
+      }).join(''):info(vault.items.length?'No matching credentials.':'No saved passwords yet. Click "+ Add" to save your first login.');
+      box.innerHTML=card('',
+        `<div class="vault-bar"><input id="vSearch" placeholder="Search saved passwords" value="${esc(vaultFilter)}"><button class="primary" id="vAdd">+ Add</button><button class="option" id="vLock" style="flex:none">Lock</button></div>`+
+        formHtml+listHtml
+      );
+      $('#vSearch').oninput=e=>{vaultFilter=e.target.value;page(false);const el=$('#vSearch');el.focus();el.selectionStart=el.selectionEnd=el.value.length};
+      $('#vAdd').onclick=()=>{vaultEditing={id:0,site:'',username:'',password:''};page(false);$('#vSite')?.focus()};
+      $('#vLock').onclick=()=>{vaultEditing=null;vaultShown.clear();send('vault_lock')};
+      if(vaultEditing){
+        $('#vGen').onclick=()=>{$('#vPass').value=genPassword()};
+        $('#vCancel').onclick=()=>{vaultEditing=null;page(false)};
+        $('#vSave').onclick=()=>{
+          const site=$('#vSite').value.trim(),username=$('#vUser').value.trim(),password=$('#vPass').value;
+          if(!site||!password)return;
+          send('vault_save','',vaultEditing.id,{site,username,password});
+          vaultEditing=null;
+        };
+      }
+      box.querySelectorAll('[data-vact]').forEach(btn=>{
+        btn.onclick=()=>{
+          const id=+btn.dataset.vid,act=btn.dataset.vact,item=vault.items.find(x=>x.id===id);
+          if(!item)return;
+          if(act==='show'){if(vaultShown.has(id))vaultShown.delete(id);else vaultShown.add(id);page(false)}
+          else if(act==='copy'){navigator.clipboard?.writeText(item.password).then(()=>{const t=btn.textContent;btn.textContent='Copied';setTimeout(()=>btn.textContent=t,1200)})}
+          else if(act==='edit'){vaultEditing={...item};page(false);$('#vSite')?.focus()}
+          else if(act==='del'){send('vault_delete','',id)}
+        };
+      });
+    }
+ }else if(category===5){
     box.innerHTML=
       card('Data and access',
         toggle('encrypt_profile','Encrypt local profile (history, bookmarks, notes, sessions)')+
@@ -277,8 +418,7 @@ function page(transition=true){
         toggle('block_geo','Block location (geolocation)')+
         toggle('block_notify','Block notifications')+
         info('When off, websites ask for your permission per session without saving it permanently.'));
- }
- else if(category===5)box.innerHTML=card('',hotkeys.map(([l,k])=>`<div class="row">${l}<kbd>${k}</kbd></div>`).join(''));
+ }else if(category===6)box.innerHTML=card('','<div class="hk-grid">'+hotkeys.map(([l,k])=>`<div class="row">${l}<kbd>${k}</kbd></div>`).join('')+'</div>');
  else box.innerHTML='';
  if(transition)animate(box)
 }
@@ -312,7 +452,7 @@ function openPanel(p){
  if(panel==='menu'){
     const row=(act,ic,label,key='',cls='')=>`<button class="mitem${cls?' '+cls:''}" data-m="${act}">${svgIcon(ic)}<span>${label}</span>${key?'<em>'+key+'</em>':''}</button>`;
     $('#menu').innerHTML=
-      `<div class="mhead">${logo}<b>VESPER</b><small>0.5.0</small><button data-act="dismiss" title="Close">&#xe8bb;</button></div>`+
+      `<div class="mhead">${logo}<b>VESPER</b><small>0.6.0</small><button data-act="dismiss" title="Close">&#xe8bb;</button></div>`+
       row('add','add','New tab','Ctrl+T')+
       row('reopen','reopen','Reopen closed tab','Ctrl+Shift+T')+
       row('full','full','Full screen','F11')+
@@ -323,13 +463,14 @@ function openPanel(p){
       row('notes','notes','Notes')+
       '<div class="msep"></div>'+
       row('appearance','palette','Customize')+
+      row('passwords','key','Passwords')+
       row('privacy','shield','Privacy & Security')+
       row('settings','settings','Settings','Ctrl+,')+
       '<div class="msep"></div>'+
       row('quit','quit','Exit VESPER','','danger');
     return;
  }
- if(panel==='settings'){$('#filter').value='';page();$('#filter').focus();return}
+ if(panel==='settings'){$('#filter').value='';if(category===4)send('vault_status');page();$('#filter').focus();return}
  $('#heading').textContent=({notes:'Notes',links:'Shortcuts',tab:'Tab',engine:'Search engine',history:'History',favorites:'Bookmarks',downloads:'Downloads'})[panel];
  items.innerHTML='';items.scrollTop=0;
  if(panel==='notes'){
@@ -362,9 +503,9 @@ document.addEventListener('click',e=>{
  const d=b.dataset;
  if(d.pref){
     let v=d.val===undefined?!prefs[d.pref]:d.pref==='accent'||d.pref==='saver'?d.val:+d.val;
-    if(d.pref==='wallpaper'&&v===2&&!prefs.custom)return send('pick');
+    if(d.pref==='wallpaper'&&v===4&&!prefs.custom)return send('pick');
     set(d.pref,v);if(panel==='engine')send('dismiss')
- }else if(d.page!==undefined){category=+d.page;page()}
+ }else if(d.page!==undefined){category=+d.page;if(category===4)send('vault_status');page()}
  else if(d.link!==undefined){const l=state.shortcuts[+d.link];if(l)send('go',l.url);else send('links')}
  else if(d.edit!==undefined)edit(+d.edit);
  else if(d.tab)send('tab',d.tab,menuId);
@@ -373,12 +514,13 @@ document.addEventListener('click',e=>{
  else if(d.remove!==undefined)send('remove',library[panel][+d.remove].url);
  else if(d.m){
     if(d.m==='appearance'){category=0;send('settings')}
-    else if(d.m==='privacy'){category=4;send('settings')}
+    else if(d.m==='passwords'){category=4;send('settings')}
+    else if(d.m==='privacy'){category=5;send('settings')}
     else if(d.m==='settings'){send('settings')}
     else if(d.m==='add'||d.m==='reopen'||d.m==='full'){send('dismiss');send(d.m)}
     else send(d.m);
  }
- else if(d.act==='shield'){category=4;send('settings')}
+ else if(d.act==='shield'){category=5;send('settings')}
  else if(d.act&&!['saveLink','deleteLink','cancel'].includes(d.act))send(d.act);
 });
 document.onauxclick=e=>{
@@ -433,6 +575,7 @@ api.addEventListener('message',({data:s})=>{
  if(s.kind==='badSite'&&$('#siteInput')){$('#warning').textContent='Enter a site such as example.com (up to 100 sites)';$('#siteInput').select()}
  if(s.kind==='exceptions'&&panel==='settings'&&category===3){page(false);$('#siteInput')?.focus()}
  if(s.kind==='library'){Object.assign(library,s);if($('#entries'))drawLibrary();else openPanel(library)}
+ if(s.kind==='vault'){vault={unlocked:!!s.unlocked,denied:!!s.denied,count:s.count||0,items:s.items||[]};if(!vault.unlocked){vaultEditing=null;vaultShown.clear()}if(panel==='settings'&&category===4)page(false)}
  if(s.kind==='downloads'&&panel==='downloads')items.innerHTML=s.items.map(([name,status])=>'<div class="card">'+esc(name)+info(status)+'</div>').join('')+info('Press Ctrl+J on an open website to manage downloads.');
 });
 send('ready');

@@ -27,6 +27,7 @@ if(!(Test-Path $bootstrap)){throw "Missing $bootstrap (CEF sandbox bootstrap)"}
 Copy-Item $bootstrap "$stage\VesperCEF.exe" -Force
 Copy-Item target\release\vesper_cef.dll "$stage\VesperCEF.dll" -Force
 Copy-Item assets\*.png -Destination "$stage\images" -Force
+Copy-Item assets\*.jpg -Destination "$stage\images" -Force
 node --check ui\view.js
 if($LASTEXITCODE){throw 'Invalid UI script'}
 node --check ui\eligible.js
@@ -62,7 +63,7 @@ if($Setup){
         if($LASTEXITCODE){throw 'Failed to pack payload.zip'}
     } finally { Pop-Location }
     New-Item -ItemType Directory -Force -Path "$PWD\dist" | Out-Null
-    $outExe="$PWD\dist\Vesper-Setup-0.5.0.exe"
+    $outExe="$PWD\dist\Vesper-Setup-0.6.0.exe"
     $out=[IO.File]::Create($outExe)
     try{
         foreach($part in @("$PWD\target\release\vesper-setup.exe",$payload)){

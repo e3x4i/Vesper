@@ -23,6 +23,16 @@ impl Link {
     }
 }
 
+#[derive(Clone, Serialize, Deserialize, Default)]
+pub struct VaultEntry {
+    pub id: u64,
+    pub site: String,
+    pub username: String,
+    pub password: String,
+    #[serde(default)]
+    pub updated: u64,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
@@ -30,6 +40,8 @@ pub struct Options {
     pub icon_pack: u8,
     pub accent: String,
     pub wallpaper: u8,
+    pub search_pos: u8,
+    pub clock_pos: u8,
     pub custom: String,
     pub engine: u8,
     pub clock: bool,
@@ -64,6 +76,8 @@ impl Default for Options {
             icon_pack: 1,
             accent: "#C0CCDE".into(),
             wallpaper: 0,
+            search_pos: 2,
+            clock_pos: 2,
             custom: String::new(),
             engine: 0,
             clock: true,
@@ -103,8 +117,14 @@ impl Options {
             .collect();
         self.exceptions.sort();
         self.exceptions.dedup();
-        if self.theme > 2 {
+        if self.theme > 3 {
             self.theme = 0;
+        }
+        if self.search_pos > 2 {
+            self.search_pos = 2;
+        }
+        if self.clock_pos > 2 {
+            self.clock_pos = 2;
         }
         if self.icon_pack > 2 {
             self.icon_pack = 1;
@@ -118,10 +138,10 @@ impl Options {
         if !matches!(self.sleep, 0 | 1 | 5 | 15) {
             self.sleep = 5;
         }
-        if !matches!(self.custom.as_str(), "jpg" | "jpeg" | "png" | "gif") {
+        if !matches!(self.custom.as_str(), "jpg" | "jpeg" | "png" | "gif" | "webp") {
             self.custom.clear();
         }
-        if self.wallpaper > 2 || self.wallpaper == 2 && self.custom.is_empty() {
+        if self.wallpaper > 4 || self.wallpaper == 4 && self.custom.is_empty() {
             self.wallpaper = 0;
         }
         if self.accent.len() != 7
@@ -222,6 +242,26 @@ impl Profile {
         fs::write(&file, payload)?;
         fs::rename(file, root.join("profile.json"))
     }
+}
+
+pub fn load_vault(root: &std::path::Path) -> Vec<VaultEntry> {
+    let path = root.join("vault.dpapi");
+    let Ok(raw) = fs::read(&path) else {
+        return Vec::new();
+    };
+    let Some(plain) = security::unprotect_bytes(&raw) else {
+        return Vec::new();
+    };
+    serde_json::from_slice::<Vec<VaultEntry>>(&plain).unwrap_or_default()
+}
+
+pub fn save_vault(root: &std::path::Path, items: &[VaultEntry]) -> std::io::Result<()> {
+    let json = serde_json::to_vec(items)?;
+    let enc = security::protect_bytes(&json)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "DPAPI encrypt failed"))?;
+    let tmp = root.join("vault.dpapi.new");
+    fs::write(&tmp, enc)?;
+    fs::rename(tmp, root.join("vault.dpapi"))
 }
 
 pub struct Writer {
