@@ -11,6 +11,7 @@
 #include "include/capi/cef_client_capi.h"
 #include "include/capi/cef_display_handler_capi.h"
 #include "include/capi/cef_download_handler_capi.h"
+#include "include/capi/cef_keyboard_handler_capi.h"
 #include "include/capi/cef_life_span_handler_capi.h"
 #include "include/capi/cef_load_handler_capi.h"
 #include "include/capi/cef_permission_handler_capi.h"
@@ -19,6 +20,7 @@
 #include "include/capi/cef_resource_handler_capi.h"
 #include "include/capi/cef_resource_request_handler_capi.h"
 #include "include/internal/cef_string.h"
+#include "include/internal/cef_string_list.h"
 
 // Event callback into Rust (may be called from UI or IO thread; Rust queues thread-safely):
 // kind:
@@ -28,9 +30,11 @@
 //   4 = address
 //   5 = loading_state ("1,back,fwd" or "0,back,fwd")
 //   7 = download_update ("name|status")
-//   8 = media_or_nonget ("post" or "media")
+//   8 = media_or_nonget ("post" | "media_on" | "media_off")
 //   9 = popup (url)
 //  10 = ui_ipc (json body from shell POST https://vesper.internal/ipc)
+//  11 = favicon (url)
+//  12 = probe_result (console __VSP_<nonce>:<json>)
 typedef void (*VesperCefCallback)(uint64_t tab_id, int kind, const char* text);
 
 // Policy callback into Rust (lock-free atomic checks, safe from IO thread):
@@ -39,10 +43,16 @@ typedef void (*VesperCefCallback)(uint64_t tab_id, int kind, const char* text);
 //   2 = subresource (url) -> 0=allow, 1=block (AdBlock/Trackers)
 //   3 = download (suggested_or_url) -> 0=allow, 1=block
 //   4 = permission (bitmask string: "cam"|"mic"|"geo"|"notify") -> 0=default, 1=deny
+//   5 = send_gpc ("") -> 0=no, 1=yes (Balanced/Strict)
 typedef int (*VesperPolicyCallback)(uint64_t tab_id, int kind, const char* text);
+
+// Keyboard shortcut callback into Rust:
+// Returns 1 if handled as browser shortcut, 0 to pass to page.
+typedef int (*VesperKeyCallback)(uint64_t tab_id, int vk, uint32_t modifiers);
 
 static VesperCefCallback g_cb = NULL;
 static VesperPolicyCallback g_policy = NULL;
+static VesperKeyCallback g_key = NULL;
 
 static char* g_shell_html = NULL;
 static size_t g_shell_html_len = 0;
@@ -271,6 +281,7 @@ typedef struct TabClient {
     cef_resource_request_handler_t res_req;
     cef_download_handler_t download;
     cef_permission_handler_t perm;
+    cef_keyboard_handler_t keyboard;
     volatile LONG refs;
     uint64_t tab_id;
     int is_shell;
@@ -308,6 +319,7 @@ DEF_SUB_RC(req, req)
 DEF_SUB_RC(res, res_req)
 DEF_SUB_RC(dl, download)
 DEF_SUB_RC(pm, perm)
+DEF_SUB_RC(kb, keyboard)
 
 // LifeSpan
 static int CEF_CALLBACK on_before_popup(
@@ -395,6 +407,84 @@ static void CEF_CALLBACK on_address_change(cef_display_handler_t* self, cef_brow
     }
     if (frame) frame->base.release(&frame->base);
     browser->base.release(&browser->base);
+}
+
+static void CEF_CALLBACK on_favicon_urlchange(cef_display_handler_t* self, cef_browser_t* browser, cef_string_list_t icon_urls) {
+    TabClient* c = SUB_TO_CLIENT(self, display);
+    if (!c->is_shell && icon_urls && cef_string_list_size(icon_urls) > 0) {
+        cef_string_t val;
+        memset(&val, 0, sizeof(val));
+        if (cef_string_list_value(icon_urls, 0, &val)) {
+            emit_utf16(c->tab_id, 11, &val);
+            cef_string_clear(&val);
+        }
+    }
+    browser->base.release(&browser->base);
+}
+
+static int CEF_CALLBACK on_console_message(
+    cef_display_handler_t* self,
+    cef_browser_t* browser,
+    cef_log_severity_t level,
+    const cef_string_t* message,
+    const cef_string_t* source,
+    int line
+) {
+    (void)level; (void)source; (void)line;
+    TabClient* c = SUB_TO_CLIENT(self, display);
+    int suppress = 0;
+    if (!c->is_shell && message && g_cb) {
+        char* msg = cef_str_to_utf8(message);
+        if (msg) {
+            if (strncmp(msg, "__VSP_", 6) == 0) {
+                g_cb(c->tab_id, 12, msg);
+                suppress = 1;
+            }
+            free(msg);
+        }
+    }
+    browser->base.release(&browser->base);
+    return suppress;
+}
+
+static void CEF_CALLBACK on_media_access_change(
+    cef_display_handler_t* self,
+    cef_browser_t* browser,
+    int has_video_access,
+    int has_audio_access
+) {
+    TabClient* c = SUB_TO_CLIENT(self, display);
+    if (!c->is_shell && g_cb) {
+        g_cb(c->tab_id, 8, (has_video_access || has_audio_access) ? "media_on" : "media_off");
+    }
+    browser->base.release(&browser->base);
+}
+
+// Keyboard shortcuts
+static int CEF_CALLBACK on_pre_key_event(
+    cef_keyboard_handler_t* self,
+    cef_browser_t* browser,
+    const cef_key_event_t* event,
+    cef_event_handle_t os_event,
+    int* is_keyboard_shortcut
+) {
+    (void)os_event;
+    TabClient* c = SUB_TO_CLIENT(self, keyboard);
+    int handled = 0;
+    if (event && event->type == KEYEVENT_RAWKEYDOWN && g_key) {
+        int vk = event->windows_key_code;
+        uint32_t m = event->modifiers;
+        int ctrl = (m & EVENTFLAG_CONTROL_DOWN) != 0;
+        int alt = (m & EVENTFLAG_ALT_DOWN) != 0;
+        if (ctrl || alt || vk == VK_F5 || vk == VK_F6 || vk == VK_F11 || vk == VK_ESCAPE) {
+            if (g_key(c->tab_id, vk, m)) {
+                if (is_keyboard_shortcut) *is_keyboard_shortcut = 1;
+                handled = 1;
+            }
+        }
+    }
+    browser->base.release(&browser->base);
+    return handled;
 }
 
 // Load
@@ -495,6 +585,17 @@ static cef_return_value_t CEF_CALLBACK on_before_resource_load(
                 }
                 free(url);
             }
+        }
+        if (ret == RV_CONTINUE && g_policy(c->tab_id, 5, "") != 0) {
+            cef_string_t k1, k2, v1;
+            utf8_to_cef("DNT", &k1);
+            utf8_to_cef("Sec-GPC", &k2);
+            utf8_to_cef("1", &v1);
+            request->set_header_by_name(request, &k1, &v1, 1);
+            request->set_header_by_name(request, &k2, &v1, 1);
+            cef_string_clear(&k1);
+            cef_string_clear(&k2);
+            cef_string_clear(&v1);
         }
     }
     if (callback) callback->base.release(&callback->base);
@@ -683,6 +784,7 @@ static cef_load_handler_t* CEF_CALLBACK get_load(cef_client_t* s) { TabClient* c
 static cef_request_handler_t* CEF_CALLBACK get_req(cef_client_t* s) { TabClient* c = (TabClient*)s; rc_add_ref(&c->client.base); return &c->req; }
 static cef_download_handler_t* CEF_CALLBACK get_dl(cef_client_t* s) { TabClient* c = (TabClient*)s; rc_add_ref(&c->client.base); return &c->download; }
 static cef_permission_handler_t* CEF_CALLBACK get_pm(cef_client_t* s) { TabClient* c = (TabClient*)s; rc_add_ref(&c->client.base); return &c->perm; }
+static cef_keyboard_handler_t* CEF_CALLBACK get_kb(cef_client_t* s) { TabClient* c = (TabClient*)s; rc_add_ref(&c->client.base); return &c->keyboard; }
 
 static TabClient* create_tab_client(uint64_t tab_id, int is_shell) {
     TabClient* c = (TabClient*)calloc(1, sizeof(TabClient));
@@ -700,6 +802,7 @@ static TabClient* create_tab_client(uint64_t tab_id, int is_shell) {
     c->client.get_display_handler = get_disp;
     c->client.get_load_handler = get_load;
     c->client.get_request_handler = get_req;
+    c->client.get_keyboard_handler = get_kb;
     if (!is_shell) {
         c->client.get_download_handler = get_dl;
         c->client.get_permission_handler = get_pm;
@@ -718,6 +821,14 @@ static TabClient* create_tab_client(uint64_t tab_id, int is_shell) {
     c->display.base.has_one_ref = disp_one; c->display.base.has_at_least_one_ref = disp_any;
     c->display.on_title_change = on_title_change;
     c->display.on_address_change = on_address_change;
+    c->display.on_favicon_urlchange = on_favicon_urlchange;
+    c->display.on_console_message = on_console_message;
+    c->display.on_media_access_change = on_media_access_change;
+
+    c->keyboard.base.size = sizeof(cef_keyboard_handler_t);
+    c->keyboard.base.add_ref = kb_add_ref; c->keyboard.base.release = kb_release;
+    c->keyboard.base.has_one_ref = kb_one; c->keyboard.base.has_at_least_one_ref = kb_any;
+    c->keyboard.on_pre_key_event = on_pre_key_event;
 
     c->load.base.size = sizeof(cef_load_handler_t);
     c->load.base.add_ref = load_add_ref; c->load.base.release = load_release;
@@ -765,26 +876,34 @@ void vesper_cef_set_shell_assets(const char* html, size_t html_len, const char* 
     if (local_dir) strncpy(g_local_dir, local_dir, sizeof(g_local_dir) - 1);
 }
 
-int vesper_cef_execute_process(void) {
+int vesper_cef_execute_process(void* h_instance, void* sandbox_info) {
     cef_api_hash(CEF_API_VERSION, 0);
     cef_main_args_t args;
     memset(&args, 0, sizeof(args));
-    args.instance = GetModuleHandleW(NULL);
-    return cef_execute_process(&args, NULL, NULL);
+    args.instance = h_instance ? (HINSTANCE)h_instance : GetModuleHandleW(NULL);
+    return cef_execute_process(&args, NULL, sandbox_info);
 }
 
-int vesper_cef_init(const char* cache_dir, VesperCefCallback cb, VesperPolicyCallback policy_cb) {
+int vesper_cef_init(
+    void* h_instance,
+    const char* cache_dir,
+    void* sandbox_info,
+    VesperCefCallback cb,
+    VesperPolicyCallback policy_cb,
+    VesperKeyCallback key_cb
+) {
     g_cb = cb;
     g_policy = policy_cb;
+    g_key = key_cb;
     cef_api_hash(CEF_API_VERSION, 0);
     cef_main_args_t args;
     memset(&args, 0, sizeof(args));
-    args.instance = GetModuleHandleW(NULL);
+    args.instance = h_instance ? (HINSTANCE)h_instance : GetModuleHandleW(NULL);
 
     cef_settings_t settings;
     memset(&settings, 0, sizeof(settings));
     settings.size = sizeof(cef_settings_t);
-    settings.no_sandbox = 1;
+    settings.no_sandbox = (sandbox_info == NULL) ? 1 : 0;
     settings.multi_threaded_message_loop = 0;
     settings.log_severity = LOGSEVERITY_DISABLE;
     settings.persist_session_cookies = 0;
@@ -794,7 +913,7 @@ int vesper_cef_init(const char* cache_dir, VesperCefCallback cb, VesperPolicyCal
         utf8_to_cef(cache_dir, &settings.cache_path);
     }
 
-    int ok = cef_initialize(&args, &settings, NULL, NULL);
+    int ok = cef_initialize(&args, &settings, NULL, sandbox_info);
     cef_string_clear(&settings.root_cache_path);
     cef_string_clear(&settings.cache_path);
     return ok;

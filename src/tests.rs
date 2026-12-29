@@ -1,0 +1,155 @@
+use crate::{cef, profile, saver, security};
+use profile::{Link, Profile};
+
+#[test]
+fn addresses_and_operators() {
+    security::sync_flags(&profile::Options::default());
+    for (s, expected) in [
+        ("localhost:8000/a", "http://localhost:8000/a"),
+        ("[::1]:8080", "http://[::1]:8080/"),
+        ("127.0.0.1", "http://127.0.0.1/"),
+        ("example.org:9443/x", "https://example.org:9443/x"),
+        ("example.org", "https://example.org/"),
+        (
+            "site:example.org rust",
+            "https://www.google.com/search?q=site%3Aexample.org+rust",
+        ),
+    ] {
+        assert_eq!(cef::resolve(s, 0, true).as_deref(), Some(expected));
+    }
+    assert!(cef::resolve("not a shortcut", 0, false).is_none());
+    assert!(cef::resolve("місяць", 1, true)
+        .unwrap()
+        .starts_with("https://duckduckgo.com/?q="));
+    assert!(cef::resolve("rust", 2, true)
+        .unwrap()
+        .starts_with("https://www.bing.com/search?q="));
+}
+
+#[test]
+fn reject_external_schemes_and_credentials() {
+    for url in [
+        "",
+        "file:///C:/",
+        "mailto:a@b.com",
+        "javascript:alert(1)",
+        "https://a:b@host.example",
+        "data:text/html,hi",
+        "https://",
+        "ftp://example.com",
+        "C:\\Temp\\a.txt",
+    ] {
+        assert!(!cef::is_site(url));
+        assert_eq!(cef::resolve(url, 0, true), None, "{url}");
+    }
+}
+
+#[test]
+fn saver_exception_hosts_and_matching() {
+    for (s, expected) in [
+        ("example.org", Some("example.org")),
+        ("https://Mail.Example.org/inbox", Some("mail.example.org")),
+        ("[*.]example.org", Some("example.org")),
+        ("*.example.org", Some("example.org")),
+        ("localhost:8080", Some("localhost")),
+        ("", None),
+        ("a b.org", None),
+        ("user@example.org", None),
+        ("file:///C:/", None),
+        ("*", None),
+    ] {
+        assert_eq!(saver::host(s).as_deref(), expected, "{s}");
+    }
+    let list = vec!["example.org".to_string()];
+    assert!(saver::matches_site("https://example.org/a", &list));
+    assert!(saver::matches_site("https://www.example.org/", &list));
+    assert!(!saver::matches_site("https://badexample.org/", &list));
+    assert!(saver::matches_site("not a url", &list));
+}
+
+#[test]
+fn saver_modes_and_old_profiles() {
+    use saver::Mode;
+    assert_eq!(Mode::Off.minutes(false), None);
+    assert_eq!(Mode::Balanced.minutes(false), Some(30));
+    assert_eq!(Mode::Balanced.minutes(true), Some(5));
+    assert_eq!(Mode::Maximum.minutes(true), Some(1));
+    let old: Profile = serde_json::from_str(
+        r#"{"prefs":{"theme":1,"sleep":15},"tabs":[{"title":"A","url":"https://example.org/"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(old.prefs.saver, Mode::Balanced);
+    assert!(!old.tabs[0].pinned);
+    let odd: Profile =
+        serde_json::from_str(r#"{"prefs":{"theme":2,"saver":"turbo"},"notes":"x"}"#).unwrap();
+    assert_eq!(odd.prefs.saver, Mode::Balanced);
+    assert_eq!(odd.notes, "x");
+}
+
+#[test]
+fn security_bidi_https_filters_strict_and_downloads() {
+    let spoof = "https://example.org/\u{202E}txt.exe";
+    assert!(security::has_bidi(spoof));
+    assert!(!cef::is_site(spoof));
+    assert_eq!(cef::resolve(spoof, 0, true), None);
+
+    assert_eq!(
+        security::upgrade_https("http://example.org/a").as_deref(),
+        Some("https://example.org/a")
+    );
+    assert_eq!(security::upgrade_https("http://localhost:8080/a"), None);
+    assert_eq!(security::upgrade_https("http://127.0.0.1/p1"), None);
+
+    let mut opts = profile::Options::default();
+    opts.tracking_level = 1;
+    security::sync_flags(&opts);
+    assert!(security::should_block_subresource(
+        "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"
+    ));
+    assert!(security::should_block_subresource(
+        "https://www.google-analytics.com/analytics.js"
+    ));
+    assert!(!security::should_block_subresource("https://github.com/"));
+    assert!(!security::should_block_subresource(
+        "https://pixel.bluekai.com/t.gif"
+    ));
+    opts.tracking_level = 2;
+    security::sync_flags(&opts);
+    assert!(security::should_block_subresource(
+        "https://pixel.bluekai.com/t.gif"
+    ));
+
+    assert!(security::is_risky_download("C:\\Downloads\\setup.EXE"));
+    assert!(security::is_risky_download("https://a.test/run.ps1?v=1"));
+    assert!(!security::is_risky_download("C:\\Downloads\\photo.png"));
+}
+
+#[test]
+fn security_dpapi_profile_encryption_and_memory_history() {
+    let raw = b"secret vesper cef profile";
+    let enc = security::protect_bytes(raw).expect("DPAPI protect");
+    assert!(enc.starts_with(b"VSP1"));
+    assert_eq!(security::unprotect_bytes(&enc).as_deref(), Some(&raw[..]));
+
+    let root = std::env::temp_dir().join(format!(
+        "vesper-cef-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    let mut p = Profile::default();
+    p.prefs.encrypt_profile = true;
+    p.prefs.memory_history = true;
+    p.notes = "Private CEF note".into();
+    p.history.push(Link::new("Example", "https://example.org/"));
+    p.save(&root).unwrap();
+    let on_disk = std::fs::read(root.join("profile.json")).unwrap();
+    assert!(on_disk.starts_with(b"VSP1"));
+    let loaded = Profile::load(&root).unwrap();
+    assert_eq!(loaded.notes, "Private CEF note");
+    assert!(loaded.history.is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}

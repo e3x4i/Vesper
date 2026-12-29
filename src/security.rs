@@ -242,10 +242,28 @@ fn host_matches(host: &str, list: &[&str]) -> bool {
     })
 }
 
+const STRICT_TRACKER_DOMAINS: &[&str] = &[
+    "facebook.com",
+    "doubleverify.com",
+    "iasds01.com",
+    "adsafeprotected.com",
+    "bluekai.com",
+    "krxd.net",
+    "rlcdn.com",
+    "tapad.com",
+    "exelator.com",
+    "eyeota.net",
+    "liadm.com",
+    "id5-sync.com",
+    "pippio.com",
+    "crwdcntrl.net",
+];
+
 pub fn should_block_subresource(uri: &str) -> bool {
     let ads = adblock();
     let trk = trackers();
-    if !ads && !trk {
+    let strict = tracking_level() >= 2;
+    if !ads && !trk && !strict {
         return false;
     }
     let Ok(u) = url::Url::parse(uri) else {
@@ -254,7 +272,9 @@ pub fn should_block_subresource(uri: &str) -> bool {
     let Some(host) = u.host_str() else {
         return false;
     };
-    (ads && host_matches(host, AD_DOMAINS)) || (trk && host_matches(host, TRACKER_DOMAINS))
+    (ads && host_matches(host, AD_DOMAINS))
+        || (trk && host_matches(host, TRACKER_DOMAINS))
+        || (trk && strict && host_matches(host, STRICT_TRACKER_DOMAINS))
 }
 
 pub fn is_risky_download(path_or_url: &str) -> bool {

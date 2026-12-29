@@ -1,9 +1,10 @@
-#![windows_subsystem = "windows"]
 mod cef;
 mod native;
 mod profile;
 mod saver;
 mod security;
+#[cfg(test)]
+mod tests;
 
 use native::Window;
 use profile::{Link, Profile, Writer};
@@ -45,6 +46,7 @@ pub enum Event {
     TrayOpen,
     Quit,
     Notice(String),
+    Command(&'static str),
     Cef(u64, c_int, String),
 }
 
@@ -145,7 +147,69 @@ extern "C" fn on_cef_policy(tab_id: u64, kind: c_int, text: *const c_char) -> c_
             "notify" if security::block_notify() => 1,
             _ => 0,
         },
+        // 5 = send DNT / Sec-GPC headers (Balanced / Strict)
+        5 => {
+            if security::tracking_level() >= 1 {
+                1
+            } else {
+                0
+            }
+        }
         _ => 0,
+    }
+}
+
+// CEF EVENTFLAG_SHIFT_DOWN = 1<<1, CONTROL_DOWN = 1<<2, ALT_DOWN = 1<<3
+extern "C" fn on_cef_key(_tab_id: u64, vk: c_int, modifiers: u32) -> c_int {
+    let shift = (modifiers & (1 << 1)) != 0;
+    let ctrl = (modifiers & (1 << 2)) != 0;
+    let alt = (modifiers & (1 << 3)) != 0;
+    let cmd: Option<&'static str> = if ctrl && !alt {
+        match vk {
+            84 if shift => Some("reopen"),
+            84 => Some("add"),
+            87 | 115 => Some("close"),
+            69 | 75 | 76 => Some("address"),
+            188 => Some("settings"),
+            82 if shift => Some("hard"),
+            116 => Some("hard"),
+            82 => Some("reload"),
+            72 => Some("history"),
+            68 => Some("bookmark"),
+            74 => Some("downloads"),
+            79 if shift => Some("favorites"),
+            9 if shift => Some("prev"),
+            9 | 34 => Some("next"),
+            33 => Some("prev"),
+            187 | 107 => Some("in"),
+            189 | 109 => Some("out"),
+            48 | 96 => Some("reset"),
+            49..=57 => Some(["1", "2", "3", "4", "5", "6", "7", "8", "9"][(vk - 49) as usize]),
+            _ => None,
+        }
+    } else if alt && !ctrl {
+        match vk {
+            37 => Some("back"),
+            39 => Some("forward"),
+            36 => Some("home"),
+            68 => Some("address"),
+            115 => Some("exit"),
+            _ => None,
+        }
+    } else {
+        match vk {
+            116 => Some("reload"),
+            117 => Some("address"),
+            122 => Some("full"),
+            27 => Some("escape"),
+            _ => None,
+        }
+    };
+    if let Some(c) = cmd {
+        send(Event::Command(c));
+        1
+    } else {
+        0
     }
 }
 
@@ -153,6 +217,7 @@ struct Tab {
     id: u64,
     url: String,
     title: String,
+    icon: String,
     live: bool,
     created: bool,
     loading: bool,
@@ -163,6 +228,9 @@ struct Tab {
     discarded: bool,
     unsafe_request: bool,
     media: bool,
+    scroll: Option<(String, [i32; 2])>,
+    probe_nonce: Option<u64>,
+    probing: Option<Instant>,
     last: Instant,
 }
 
@@ -172,6 +240,7 @@ impl Tab {
             id,
             url: l.url,
             title: l.title,
+            icon: String::new(),
             live: false,
             created: false,
             loading: false,
@@ -182,6 +251,9 @@ impl Tab {
             discarded: false,
             unsafe_request: false,
             media: false,
+            scroll: None,
+            probe_nonce: None,
+            probing: None,
             last: Instant::now(),
         }
     }
@@ -526,32 +598,95 @@ impl App {
         let Some(delay) = self.p.prefs.saver.minutes(high) else {
             return;
         };
-        let mut changed = false;
-        for (i, t) in self.tabs.iter_mut().enumerate() {
+        let mut sent = 0;
+        let eligible_src = include_str!("../ui/eligible.js");
+        for i in 0..self.tabs.len() {
+            let t = &self.tabs[i];
             if i == self.at
                 || !t.live
+                || !t.created
                 || t.url.is_empty()
                 || t.loading
                 || t.pinned
                 || t.discarded
                 || t.unsafe_request
                 || t.media
+                || t.probing
+                    .is_some_and(|st| st.elapsed() < Duration::from_secs(10))
                 || t.last.elapsed() < Duration::from_secs(delay * 60)
                 || saver::matches_site(&t.url, &self.p.prefs.exceptions)
             {
                 continue;
             }
-            cef::vesper_cef_close_tab(t.id);
             self.seq += 1;
-            t.id = self.seq;
-            t.live = false;
-            t.created = false;
-            t.discarded = true;
-            t.loading = false;
-            changed = true;
+            let nonce = self.seq ^ (now_ms() as u64);
+            let id = self.tabs[i].id;
+            self.tabs[i].probe_nonce = Some(nonce);
+            self.tabs[i].probing = Some(Instant::now());
+            let js = format!(
+                "try{{const __r=({eligible_src});console.debug('__VSP_{nonce}:'+JSON.stringify(__r));}}catch{{console.debug('__VSP_{nonce}:null');}}"
+            );
+            let c = cef::cstr(&js);
+            cef::vesper_cef_exec_js(id, c.as_ptr());
+            sent += 1;
+            if sent == 8 {
+                break;
+            }
         }
-        if changed {
-            self.refresh();
+    }
+
+    unsafe fn finish_probe(&mut self, tab_id: u64, msg: &str) {
+        let Some(i) = self.index(tab_id) else {
+            return;
+        };
+        let Some(nonce) = self.tabs[i].probe_nonce else {
+            return;
+        };
+        let prefix = format!("__VSP_{nonce}:");
+        let Some(payload) = msg.strip_prefix(&prefix) else {
+            return;
+        };
+        self.tabs[i].probe_nonce = None;
+        self.tabs[i].probing = None;
+        let Ok(pos) = serde_json::from_str::<[i32; 2]>(payload) else {
+            return;
+        };
+        if i == self.at
+            || !self.tabs[i].live
+            || self.tabs[i].pinned
+            || self.tabs[i].loading
+            || self.tabs[i].unsafe_request
+            || self.tabs[i].media
+            || saver::matches_site(&self.tabs[i].url, &self.p.prefs.exceptions)
+        {
+            return;
+        }
+        cef::vesper_cef_close_tab(self.tabs[i].id);
+        self.seq += 1;
+        let new_id = self.seq;
+        let url = self.tabs[i].url.clone();
+        let icon = self.tabs[i].icon.clone();
+        let t = &mut self.tabs[i];
+        t.id = new_id;
+        t.live = false;
+        t.created = false;
+        t.discarded = true;
+        t.loading = false;
+        t.scroll = Some((url, pos));
+        self.refresh();
+        if !icon.is_empty() {
+            self.post(json!({"kind": "icon", "id": new_id, "icon": icon}));
+        }
+    }
+
+    unsafe fn restore_scroll(&mut self, i: usize) {
+        let t = &mut self.tabs[i];
+        if let Some((url, [x, y])) = t.scroll.take() {
+            if url == t.url && (x != 0 || y != 0) && t.live {
+                let js = format!("window.scrollTo({x},{y});");
+                let c = cef::cstr(&js);
+                cef::vesper_cef_exec_js(t.id, c.as_ptr());
+            }
         }
     }
 
@@ -905,6 +1040,7 @@ impl App {
             Event::TrayOpen => self.restore_from_tray(),
             Event::Quit => self.begin_quit(),
             Event::Notice(s) => self.notice(&s),
+            Event::Command(c) => self.command(c),
             Event::Cef(tab_id, kind, text) => {
                 if kind == 10 {
                     if let Ok(v) = serde_json::from_str::<Value>(&text) {
@@ -980,19 +1116,32 @@ impl App {
                         5 => {
                             let parts: Vec<_> = text.split(',').collect();
                             if parts.len() == 3 {
+                                let was_loading = self.tabs[i].loading;
                                 self.tabs[i].loading = parts[0] == "1";
                                 self.tabs[i].can_back = parts[1] == "1";
                                 self.tabs[i].can_fwd = parts[2] == "1";
+                                if was_loading && !self.tabs[i].loading {
+                                    self.restore_scroll(i);
+                                }
                                 self.refresh();
                             }
                         }
                         8 => {
                             if text == "post" {
                                 self.tabs[i].unsafe_request = true;
-                            } else if text == "media" {
+                            } else if text == "media_on" || text == "media" {
                                 self.tabs[i].media = true;
+                            } else if text == "media_off" {
+                                self.tabs[i].media = false;
                             }
                         }
+                        11 => {
+                            if cef::is_site(&text) {
+                                self.tabs[i].icon = text.clone();
+                                self.post(json!({"kind": "icon", "id": tab_id, "icon": text}));
+                            }
+                        }
+                        12 => self.finish_probe(tab_id, &text),
                         _ => {}
                     }
                 }
@@ -1125,7 +1274,7 @@ unsafe fn run_bench(trial: &str, start: Instant) -> i32 {
         write_log(&format!("next={}", next_ms.join(",")));
 
         if trial == "saver" || trial == "saver50" {
-            // Pin tab 1 and age all tabs so Memory Saver discards background tabs.
+            // Pin tab 1 and age all tabs so Memory Saver discards background tabs in batches of 8.
             APP.with(|c| {
                 let mut b = c.borrow_mut();
                 let a = b.as_mut().unwrap();
@@ -1133,14 +1282,20 @@ unsafe fn run_bench(trial: &str, start: Instant) -> i32 {
                 for t in &mut a.tabs {
                     t.last = Instant::now() - Duration::from_secs(3600);
                 }
-                a.run_memory_saver();
             });
-            // Expected open CEF browsers: 1 (shell) + 1 (pinned) + 1 (active) = 3
-            if !pump_until(30, || cef::vesper_cef_open_count() <= 3) {
-                return Err(format!(
-                    "discard timeout open={}",
-                    cef::vesper_cef_open_count()
-                ));
+            let deadline = Instant::now();
+            while cef::vesper_cef_open_count() > 3 {
+                if deadline.elapsed().as_secs() > 30 {
+                    return Err(format!(
+                        "discard timeout open={}",
+                        cef::vesper_cef_open_count()
+                    ));
+                }
+                APP.with(|c| c.borrow_mut().as_mut().unwrap().run_memory_saver());
+                let tick = Instant::now();
+                pump_until(2, || {
+                    tick.elapsed() >= Duration::from_millis(200) || cef::vesper_cef_open_count() <= 3
+                });
             }
             sample_observer("saved")?;
             let wait5 = Instant::now();
@@ -1213,13 +1368,20 @@ unsafe fn run_bench(trial: &str, start: Instant) -> i32 {
     }
 }
 
-fn main() {
+#[no_mangle]
+pub extern "C" fn RunWinMain(
+    h_instance: *mut c_void,
+    _lp_cmd_line: *mut u16,
+    _n_cmd_show: c_int,
+    sandbox_info: *mut c_void,
+    _version_info: *mut c_void,
+) -> c_int {
     let start = Instant::now();
     unsafe {
-        // CEF subprocesses (renderer / gpu / utility) exit here.
-        let sub = cef::vesper_cef_execute_process();
+        // CEF subprocesses (renderer / gpu / utility) exit here with active Chromium sandbox!
+        let sub = cef::vesper_cef_execute_process(h_instance, sandbox_info);
         if sub >= 0 {
-            std::process::exit(sub);
+            return sub;
         }
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
@@ -1238,7 +1400,7 @@ fn main() {
                     }
                     SetForegroundWindow(h);
                 }
-                return;
+                return 0;
             }
         }
 
@@ -1253,15 +1415,15 @@ fn main() {
             base.join("VesperCef050")
         };
         if fs::create_dir_all(root.join("images")).is_err() {
-            return;
+            return 1;
         }
         let Ok(p) = Profile::load(&root) else {
             MessageBoxW(null_mut(), w!("Cannot read the profile."), w!("Vesper"), MB_OK);
-            return;
+            return 1;
         };
         security::sync_flags(&p.prefs);
         if !bench && p.prefs.hello_lock && !security::verify_windows_hello(null_mut()) {
-            return;
+            return 0;
         }
 
         // Register embedded UI HTML/CSS/JS and image directories for https://vesper.internal/*
@@ -1284,14 +1446,22 @@ fn main() {
         let cache = root.join("CefCache");
         let _ = fs::create_dir_all(&cache);
         let c_cache = cef::cstr(&cache.to_string_lossy());
-        if cef::vesper_cef_init(c_cache.as_ptr(), on_cef_event, on_cef_policy) == 0 {
+        if cef::vesper_cef_init(
+            h_instance,
+            c_cache.as_ptr(),
+            sandbox_info,
+            on_cef_event,
+            on_cef_policy,
+            on_cef_key,
+        ) == 0
+        {
             MessageBoxW(
                 null_mut(),
                 w!("Could not initialize CEF runtime."),
                 w!("Vesper"),
                 MB_OK | MB_ICONERROR,
             );
-            return;
+            return 1;
         }
 
         let ui = Window::new();
@@ -1360,7 +1530,7 @@ fn main() {
         cef::vesper_cef_shutdown();
         if bench {
             let _ = fs::remove_dir_all(&root);
-            std::process::exit(code);
         }
+        code
     }
 }

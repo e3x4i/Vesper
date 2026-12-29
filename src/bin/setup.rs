@@ -203,9 +203,12 @@ unsafe fn create_shortcut(lnk: &Path, target: &Path, workdir: &Path) -> windows:
     let t = wide(&target.to_string_lossy());
     let w = wide(&workdir.to_string_lossy());
     let d = wide("Vesper Browser");
+    let icon_src = workdir.join("VesperCEF.dll");
+    let icon_path = if icon_src.is_file() { &icon_src } else { target };
+    let ic = wide(&icon_path.to_string_lossy());
     link.SetPath(PCWSTR(t.as_ptr()))?;
     link.SetWorkingDirectory(PCWSTR(w.as_ptr()))?;
-    link.SetIconLocation(PCWSTR(t.as_ptr()), 0)?;
+    link.SetIconLocation(PCWSTR(ic.as_ptr()), 0)?;
     link.SetDescription(PCWSTR(d.as_ptr()))?;
     let pf: IPersistFile = link.cast()?;
     let p = wide(&lnk.to_string_lossy());

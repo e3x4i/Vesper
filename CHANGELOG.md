@@ -1,31 +1,24 @@
 # Vesper changelog
 
-## 0.5.0 — Native CEF preview
+## 0.5.0 — Native CEF (Stable)
 
-> [!WARNING]
-> This preview runs with the Chromium process sandbox disabled. Use it only for controlled tests with trusted local pages. Avoid personal accounts and untrusted websites. [Vesper 0.4.4](https://github.com/e3x4i/Vesper/releases/tag/v0.4.4) remains the stable release.
+### What changed since 0.5.0 pre-release
+- **Chromium process sandbox enabled (`no_sandbox = 0`)**: switched to official CEF 158.0.7 Bootstrap (`VesperCEF.exe` + `VesperCEF.dll` exporting `RunWinMain`) so the browser and all renderer/GPU/utility subprocesses run inside Windows Chromium sandbox.
+- **Global keyboard shortcuts on websites**: added `cef_keyboard_handler_t::on_pre_key_event` so `Ctrl+T/W/L/R/,/Tab/1–9/Shift+T/Shift+O/H/D/J/+-0`, `Alt+←/→/Home/D/F4` and `F5/F6/F11/Esc` work reliably while focused inside web pages.
+- **Site favicons & media protection**: added `on_favicon_urlchange` (real site icons on tabs) and `on_media_access_change` (protects active camera/microphone tabs from unloading).
+- **Memory Saver DOM protection & scroll restore**: ported `ui/eligible.js` with a per-probe secret nonce so tabs with unsent form values, `contentEditable`, active `<audio>`/`<video>` or `beforeunload` are never unloaded, and scroll position `[x, y]` is restored on reload.
+- **Tracking prevention levels (`Basic / Balanced / Strict`)**: `Balanced` and `Strict` now send `DNT: 1` and `Sec-GPC: 1` headers, and `Strict` blocks an extended set of tracker/pixel domains.
+- **Unit tests & MIT License**: added 6 Rust unit tests (`src/tests.rs`) and `LICENSE` (MIT).
 
-### What changed
-
-- Vesper now embeds Chromium 158.0.8127.108 through native CEF 158.0.7. Rust manages windows and tabs through a C bridge. The Windows x64 installer bundles Chromium and requires no Edge WebView2, CefSharp or .NET runtime.
-- The CEF build brings over the HTML interface, themes, toolbar icons, wallpapers, bookmarks, notes, history, downloads and system tray controls.
-- Privacy settings include DPAPI profile encryption, Windows Hello, HTTPS-only mode, tracker filtering and download restrictions.
-- Memory Saver unloads inactive pages while keeping pinned tabs and excluded sites available. Select an unloaded tab to reload it. The Freeze option is visible but does not yet pause scripts in this build.
-
-### Installing alongside 0.4.4
-
-Run **Vesper-Setup-0.5.0.exe** (178.2 MiB). Vesper uses a separate profile at `%LOCALAPPDATA%\VesperCef050`. Your 0.4.4 profile stays in place. Bookmarks, settings and sessions do not migrate automatically.
+### Core 0.5.0 highlights
+- Embeds Chromium 158.0.8127.108 through native CEF 158.0.7 via a C bridge — zero Edge WebView2, CefSharp or .NET runtime dependencies.
+- Includes the full Vesper 0.4.4 UI: Minimal `80 px` top bar, 3 toolbar icon packs (`Fluent`, `Minimal Line`, `Soft Bold`), Vesper dropdown menu, bold start-page clock, startup splash animation, live wallpapers, frameless rounded Windows 11 window and system tray.
+- Privacy & Security: Windows DPAPI profile encryption, in-memory history, Windows Hello unlock, HTTPS-Only, BiDi URL spoofing protection, AdBlock & Tracker blockers, download filter and site permission controls.
+- Standalone native SFX installer **Vesper-Setup-0.5.0.exe** (180.2 MiB, zero Edge/WebView2). Uses a separate profile at `%LOCALAPPDATA%\VesperCef050` so 0.4.4 remains untouched.
 
 ### Test results
-
-Earlier local benchmarks measured **474–499 ms** from startup to the first page. A fresh smoke test of the repository build measured **728 ms** overall and **43–48 ms** for subsequent tabs. Memory Saver kept the active and pinned tabs loaded in both runs.
-
-| Tabs | Resident memory before unloading | Five seconds later | Reload |
-| --- | ---: | ---: | ---: |
-| 20 | 332.0 MiB | 133.0 MiB | 39 ms |
-| 50 | 698.6 MiB | 184.1 MiB | 40 ms |
-
-The CEF build used more resident memory with all 50 tabs active than the Rust WebView2 0.4.2 baseline, and less after unloading. These are synthetic results, not measurements of live websites. [Full comparison](https://github.com/e3x4i/Vesper/blob/v0.5.0/COMPARISON.md).
+- `.\build.ps1 -Check -Setup`: 6/6 Rust unit tests OK, `node --check` (`view.js`, `eligible.js`) OK, sandboxed CEF `smoke` test OK (`first=67 ms`), SFX installer `--test-install` / `--test-uninstall` OK.
+- Memory Saver benchmarks (full HTML UI): **83.1 MiB** (1 tab), **133.0 MiB** (20 tabs, 18 unloaded, reload 39 ms), **184.1 MiB** (50 tabs, 48 unloaded, reload 40 ms). [Full comparison](COMPARISON.md).
 
 ## 0.4.4
 - **Minimal top bar (`ui/style.css`, `src/native.rs`)**: made the slim monochrome `80 px` Minimal top bar the default layout with version pill `0.4.4` and quick Privacy & Security shield button.

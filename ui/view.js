@@ -80,7 +80,9 @@ function drawTabs(){
    x.classList.toggle('active',t.id===state.id);x.setAttribute('aria-selected',t.id===state.id);
    x.classList.toggle('pinned',!!t.pinned);x.classList.toggle('discarded',!!t.discarded&&prefs.rings!==false);
    x.title=t.title+(t.discarded?' · Memory saved':'');
-   const icon=t.failed?glyph('e7ba'):t.loading?'<i class="spin">&#xe895;</i>':t.asleep?glyph('e708'):t.mute?glyph('e74f'):t.audio?glyph('e767'):t.title==='New tab'?logo:icons.has(t.id)?`<img alt="" src="data:image/png;base64,${icons.get(t.id)}">`:glyph('e774');
+   const rawIc=icons.get(t.id);
+   const icSrc=rawIc?(rawIc.startsWith('http')||rawIc.startsWith('data:')?rawIc:`data:image/png;base64,${rawIc}`):'';
+   const icon=t.failed?glyph('e7ba'):t.loading?'<i class="spin">&#xe895;</i>':t.asleep?glyph('e708'):t.mute?glyph('e74f'):t.audio?glyph('e767'):t.title==='New tab'?logo:icSrc?`<img alt="" src="${esc(icSrc)}">`:glyph('e774');
    let html=icon+`<span>${esc(t.title)}</span>`+(t.pinned?'':`<button title="Close tab">&#xe711;</button>`);
    if(x.html!==html){x.innerHTML=html;x.html=html}
  }

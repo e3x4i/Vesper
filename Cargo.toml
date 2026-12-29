@@ -4,9 +4,10 @@ version = "0.5.0"
 edition = "2021"
 publish = false
 
-[[bin]]
-name = "vesper-rust-cef"
-path = "src/main.rs"
+[lib]
+name = "vesper_cef"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
 
 [[bin]]
 name = "vesper-setup"

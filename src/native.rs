@@ -177,9 +177,20 @@ pub struct Window {
     before: WINDOWPLACEMENT,
 }
 
+fn dll_instance() -> HMODULE {
+    unsafe {
+        let h = GetModuleHandleW(w!("VesperCEF.dll"));
+        if !h.is_null() {
+            h
+        } else {
+            GetModuleHandleW(null())
+        }
+    }
+}
+
 impl Window {
     pub unsafe fn new() -> Self {
-        let inst = GetModuleHandleW(null());
+        let inst = dll_instance();
         let name = w!("VesperCef050Window");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(proc),
@@ -244,7 +255,7 @@ impl Window {
         if self.tray {
             return;
         }
-        let inst = GetModuleHandleW(null());
+        let inst = dll_instance();
         let icon = LoadIconW(inst, 1 as _);
         let mut tip = [0u16; 128];
         for (i, ch) in "VESPER".encode_utf16().enumerate() {

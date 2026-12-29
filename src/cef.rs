@@ -3,6 +3,7 @@ use std::os::raw::{c_char, c_int, c_void};
 
 pub type VesperCefCallback = extern "C" fn(tab_id: u64, kind: c_int, text: *const c_char);
 pub type VesperPolicyCallback = extern "C" fn(tab_id: u64, kind: c_int, text: *const c_char) -> c_int;
+pub type VesperKeyCallback = extern "C" fn(tab_id: u64, vk: c_int, modifiers: u32) -> c_int;
 
 extern "C" {
     pub fn vesper_cef_set_shell_assets(
@@ -11,11 +12,14 @@ extern "C" {
         builtin_dir: *const c_char,
         local_dir: *const c_char,
     );
-    pub fn vesper_cef_execute_process() -> c_int;
+    pub fn vesper_cef_execute_process(h_instance: *mut c_void, sandbox_info: *mut c_void) -> c_int;
     pub fn vesper_cef_init(
+        h_instance: *mut c_void,
         cache_dir: *const c_char,
+        sandbox_info: *mut c_void,
         cb: VesperCefCallback,
         policy_cb: VesperPolicyCallback,
+        key_cb: VesperKeyCallback,
     ) -> c_int;
     pub fn vesper_cef_create_tab(
         tab_id: u64,

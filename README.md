@@ -1,17 +1,14 @@
-# Vesper 0.5.0 · Native CEF preview
+# Vesper 0.5.0 · Native CEF
 
-Vesper is an experimental Windows x64 browser built with Rust and Chromium Embedded Framework (CEF). The installer includes Chromium 158. The interface is in English.
+Vesper is a lightweight Windows x64 browser built with Rust and Chromium Embedded Framework (CEF). The installer includes Chromium 158 with the Chromium process sandbox enabled. The interface is in English.
 
-**[Download the 0.5.0 preview](https://github.com/e3x4i/Vesper/releases/tag/v0.5.0)** · [Stable 0.4.4](https://github.com/e3x4i/Vesper/releases/tag/v0.4.4) · [Changelog](CHANGELOG.md) · [Benchmarks](COMPARISON.md)
+**[Download Vesper 0.5.0](https://github.com/e3x4i/Vesper/releases/tag/v0.5.0)** · [Previous 0.4.4 (WebView2)](https://github.com/e3x4i/Vesper/releases/tag/v0.4.4) · [Changelog](CHANGELOG.md) · [Benchmarks](COMPARISON.md) · [MIT License](LICENSE)
 
-> [!WARNING]
-> The Chromium process sandbox is disabled in this preview. Use trusted local test pages only. Avoid personal accounts and untrusted sites.
-
-![Vesper home page with the Mist wallpaper, shown in 0.4.4](docs/images/home.png)
+![Vesper home page with the Mist wallpaper](docs/images/home.png)
 
 ## Start Vesper
 
-Run **Vesper-Setup-0.5.0.exe**. The installer includes the browser engine, so you can run Vesper without WebView2. The preview installs alongside 0.4.4 and starts with a separate profile.
+Run **Vesper-Setup-0.5.0.exe**. The installer includes the browser engine, so you can run Vesper without Edge WebView2. It installs alongside 0.4.4 and starts with a separate profile.
 
 Click **+** to open a new tab. The home search box lets you switch between Google, DuckDuckGo and Bing. Right-click a shortcut to edit it or middle-click to open it in another tab.
 
@@ -39,7 +36,7 @@ Right-click a tab to pin it. Pinned tabs stay compact on the left and are protec
 | **Balanced (default)** | **Unload after 30 minutes** | **5 minutes** |
 | Maximum | Unload after 10 minutes | 1 minute |
 
-Vesper skips loading tabs and tabs marked as playing media. Unsaved form data may be lost. Save important work before leaving a tab unattended.
+Vesper runs a fail-closed DOM probe (`eligible.js`) before unloading a background tab to protect unsent form input, `contentEditable` fields, active audio/video, `beforeunload` handlers and inaccessible iframes. When you return to an unloaded tab, Vesper reloads it and restores the scroll position.
 
 ## Keyboard shortcuts
 
