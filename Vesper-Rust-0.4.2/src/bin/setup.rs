@@ -25,8 +25,9 @@ use windows::{
             COINIT_APARTMENTTHREADED,
         },
         UI::Shell::{
-            FileOpenDialog, IFileOpenDialog, IShellLinkW, SHCreateMemStream, ShellLink,
-            FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+            FOLDERID_Desktop, FOLDERID_Programs, FileOpenDialog, IFileOpenDialog, IShellLinkW,
+            SHCreateMemStream, SHGetKnownFolderPath, ShellLink, FOS_FORCEFILESYSTEM,
+            FOS_PICKFOLDERS, KF_FLAG_DEFAULT, SIGDN_FILESYSPATH,
         },
     },
 };
@@ -119,19 +120,32 @@ fn default_dir() -> PathBuf {
     base.join("Programs").join("Vesper")
 }
 
+fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
+    unsafe {
+        let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
+        let s = take_pwstr(p);
+        (!s.is_empty()).then(|| PathBuf::from(s))
+    }
+}
+
 fn start_menu_lnk() -> Option<PathBuf> {
-    env::var_os("APPDATA").map(|p| {
-        PathBuf::from(p)
-            .join("Microsoft")
-            .join("Windows")
-            .join("Start Menu")
-            .join("Programs")
-            .join("Vesper.lnk")
-    })
+    known_folder(&FOLDERID_Programs)
+        .or_else(|| {
+            env::var_os("APPDATA").map(|p| {
+                PathBuf::from(p)
+                    .join("Microsoft")
+                    .join("Windows")
+                    .join("Start Menu")
+                    .join("Programs")
+            })
+        })
+        .map(|p| p.join("Vesper.lnk"))
 }
 
 fn desktop_lnk() -> Option<PathBuf> {
-    env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Desktop").join("Vesper.lnk"))
+    known_folder(&FOLDERID_Desktop)
+        .or_else(|| env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Desktop")))
+        .map(|p| p.join("Vesper.lnk"))
 }
 
 fn is_browser_running() -> bool {
