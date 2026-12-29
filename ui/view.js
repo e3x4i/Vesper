@@ -1,7 +1,13 @@
 const logos={"google.com":[["#4285F4","M23 12 L23 10 H12 V14.5 H18.3 Q18 16.6 16 18 L19.7 20.8 Q23.4 17.6 23 12"],["#34A853","M19.7 20.8 Q16.8 23.4 12 23.4 Q4.6 23.4 1.8 17 L5.6 14 Q7.2 19 12 19 Q14.5 19 16 18 Z"],["#FBBC05","M1.8 17 Q-.6 12 1.8 7 L5.6 10 Q5 12 5.6 14 Z"],["#EA4335","M1.8 7 Q4.8 .6 12 .6 Q16.7 .6 20 3.7 L16.7 7 Q14.8 5 12 5 Q7.2 5 5.6 10 Z"]],"youtube.com":[["#FF243C","M0 12 Q0 5 3 4.6 Q12 3.6 21 4.6 Q24 5 24 12 Q24 19 21 19.4 Q12 20.4 3 19.4 Q0 19 0 12"],["White","M10 8 L16 12 L10 16 Z"]],"github.com":[["White","M9 23.5 A11.8 11.8 0 1 1 15 23.5 L15 20 Q15 18 14 17 Q21 16.5 19.5 10 Q19.2 9 18 8 Q18.5 6.8 18 5 Q16.4 5 14.6 6.3 Q12 5.6 9.4 6.3 Q7.3 5 6 5 Q5.5 6.5 6 8 Q3 10.5 5 14.5 Q6 16.6 10 17 L9.3 18.6 Q7 19.6 6 18 Q4 16 3.4 17 Q5 17.6 5.5 19 Q6.5 21 9 20.4 Z"]],"discord.com":[["#7985FF","M.5 17 Q.8 9 5 5 Q7 4 9 4 L10 6 H14 L15 4 Q18 4.4 20 5.5 Q23.6 11 23.6 17 Q21 19.4 17 20 L15.6 18 L18 16.7 Q12 19 6 16.7 L8.4 18 L7 20 Q3.4 19.4 .5 17 Z M6.4 12.5 A2 2.3 0 1 0 10.4 12.5 A2 2.3 0 1 0 6.4 12.5 M13.6 12.5 A2 2.3 0 1 0 17.6 12.5 A2 2.3 0 1 0 13.6 12.5"]],"mail.google.com":[["#5091FA","M1 7 L5 9 V20 H2 Q1 20 1 19 Z"],["#40BD7C","M23 7 L19 9 V20 H22 Q23 20 23 19 Z"],["#FF5753","M1 9 V6 Q1 3 4 4.7 L12 11 L20 4.7 L23 9 L12 16 Z"],["#FFD15C","M19 5.4 L20 4.7 Q23 3 23 6 V9 L19 12 Z"]]},curves=[["pencil",295,218,230,249,247,338,219,398,1,9,1],["pencil",305,217,235,278,267,370,222,438,1,12,1.4],["hairShade",281,265,244,329,291,406,246,495,9,16,1.26],["pencil",281,335,267,394,281,461,237,503,1,12,1.4],["pencil",384,198,441,235,424,277,465,251,1,9,0.2],["pencil",413,271,441,300,424,368,461,399,1,11,0.7],["pearl",1370,186,1516,227,1453,13,1612,-12,3,18,0.1],["glow",1426,209,1511,185,1550,28,1704,64,5,31,0.3],["lilac",1445,212,1548,191,1553,58,1708,48,10,38,0.5],["pearl",1440,209,1555,140,1614,212,1701,103,4,27,0.95],["glow",1217,215,1152,229,1116,312,1083,280,2,12,1.2],["pearl",1180,273,1119,350,1094,420,1039,392,3,16,1.4],["lilac",1512,334,1589,420,1692,279,1700,237,14,33,0.3],["pearl",1493,342,1551,436,1675,307,1698,303,4,26,0.61],["copper",1477,342,1511,435,1619,441,1710,394,4,32,0.82],["violet",1287,333,1370,469,1512,549,1719,430,15,45,1.03],["lilac",1305,366,1431,512,1539,530,1706,441,8,42,1.18],["pearl",1375,403,1484,488,1629,555,1705,442,3,36,1.58],["copper",1455,346,1502,506,1597,540,1711,521,3.6,38,1.42],["violet",1330,429,1423,652,1613,524,1703,581,12,28,0.45],["lilac",1297,637,1376,540,1488,683,1654,500,9,32,1.66],["pearl",1332,614,1446,563,1528,694,1669,491,3,37,1.91],["violet",1276,634,1422,574,1490,848,1703,702,14,35,2.05],["lilac",1270,634,1451,583,1483,871,1707,683,3,32,2.2]];
 
 'use strict';
-const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],api=window.chrome.webview;
+const __listeners=[];
+window.__vesperRecv=data=>{for(const fn of __listeners)fn({data})};
+const api={
+ postMessage:msg=>{fetch('https://vesper.internal/ipc',{method:'POST',body:JSON.stringify(msg)}).catch(()=>{})},
+ addEventListener:(_,fn)=>__listeners.push(fn)
+};
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const send=(action,value,id,extra={})=>api.postMessage({action,value,id,...extra});
 const logo='<svg viewBox="12 43 234 175" fill="currentColor"><path d="M12,43 L66,43 L132,169 L106,218 Z M116,218 L202,43 L246,43 L157,218 Z M90,43 L165,43 L131,109 Z"/></svg>';
 const esc=s=>String(s??'').replace(/[&<>"]/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[x]));
@@ -15,7 +21,7 @@ const brand=host=>{
  if(!Array.isArray(parts))return glyph('e774');
  return '<svg viewBox="0 0 24 24">'+parts.map(([c,d])=>`<path fill="${prefs.theme?(host.includes('youtube')&&c=='White'?'var(--bg)':'currentColor'):c}" fill-rule="evenodd" d="${d}"/>`).join('')+'</svg>'
 };
-const wall=i=>i===2?(prefs.custom?`https://local.vesper.invalid/custom.${prefs.custom}?v=${customStamp}`:''):`https://builtin.vesper.invalid/${i?'night':'mist'}.png`;
+const wall=i=>i===2?(prefs.custom?`https://vesper.internal/local/custom.${prefs.custom}?v=${customStamp}`:''):`https://vesper.internal/builtin/${i?'night':'mist'}.png`;
 const action=k=>$('[data-act="'+k+'"]');
 $$('.brand').forEach(x=>x.innerHTML=logo);
 const svgPaths={
@@ -304,7 +310,7 @@ function openPanel(p){
  if(panel==='menu'){
     const row=(act,ic,label,key='',cls='')=>`<button class="mitem${cls?' '+cls:''}" data-m="${act}">${svgIcon(ic)}<span>${label}</span>${key?'<em>'+key+'</em>':''}</button>`;
     $('#menu').innerHTML=
-      `<div class="mhead">${logo}<b>VESPER</b><small>0.4.4</small><button data-act="dismiss" title="Close">&#xe8bb;</button></div>`+
+      `<div class="mhead">${logo}<b>VESPER</b><small>0.5.0</small><button data-act="dismiss" title="Close">&#xe8bb;</button></div>`+
       row('add','add','New tab','Ctrl+T')+
       row('reopen','reopen','Reopen closed tab','Ctrl+Shift+T')+
       row('full','full','Full screen','F11')+

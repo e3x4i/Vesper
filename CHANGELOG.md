@@ -1,4 +1,31 @@
-# Changelog — Vesper Rust 0.4.4
+# Vesper changelog
+
+## 0.5.0 — Native CEF preview
+
+> [!WARNING]
+> This preview runs with the Chromium process sandbox disabled. Use it only for controlled tests with trusted local pages. Avoid personal accounts and untrusted websites. [Vesper 0.4.4](https://github.com/e3x4i/Vesper/releases/tag/v0.4.4) remains the stable release.
+
+### What changed
+
+- Vesper now embeds Chromium 158.0.8127.108 through native CEF 158.0.7. Rust manages windows and tabs through a C bridge. The Windows x64 installer bundles Chromium and requires no Edge WebView2, CefSharp or .NET runtime.
+- The CEF build brings over the HTML interface, themes, toolbar icons, wallpapers, bookmarks, notes, history, downloads and system tray controls.
+- Privacy settings include DPAPI profile encryption, Windows Hello, HTTPS-only mode, tracker filtering and download restrictions.
+- Memory Saver unloads inactive pages while keeping pinned tabs and excluded sites available. Select an unloaded tab to reload it. The Freeze option is visible but does not yet pause scripts in this build.
+
+### Installing alongside 0.4.4
+
+Run **Vesper-Setup-0.5.0.exe** (178.2 MiB). Vesper uses a separate profile at `%LOCALAPPDATA%\VesperCef050`. Your 0.4.4 profile stays in place. Bookmarks, settings and sessions do not migrate automatically.
+
+### Test results
+
+Earlier local benchmarks measured **474–499 ms** from startup to the first page. A fresh smoke test of the repository build measured **728 ms** overall and **43–48 ms** for subsequent tabs. Memory Saver kept the active and pinned tabs loaded in both runs.
+
+| Tabs | Resident memory before unloading | Five seconds later | Reload |
+| --- | ---: | ---: | ---: |
+| 20 | 332.0 MiB | 133.0 MiB | 39 ms |
+| 50 | 698.6 MiB | 184.1 MiB | 40 ms |
+
+The CEF build used more resident memory with all 50 tabs active than the Rust WebView2 0.4.2 baseline, and less after unloading. These are synthetic results, not measurements of live websites. [Full comparison](https://github.com/e3x4i/Vesper/blob/v0.5.0/COMPARISON.md).
 
 ## 0.4.4
 - **Minimal top bar (`ui/style.css`, `src/native.rs`)**: made the slim monochrome `80 px` Minimal top bar the default layout with version pill `0.4.4` and quick Privacy & Security shield button.

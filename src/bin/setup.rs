@@ -1,5 +1,4 @@
 #![windows_subsystem = "windows"]
-use serde_json::{json, Value};
 use std::{
     cell::RefCell,
     collections::VecDeque,
@@ -15,14 +14,12 @@ use std::{
     thread,
     time::Duration,
 };
-use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
     core::{Interface, PCWSTR, PWSTR},
     Win32::{
-        Foundation::RECT as WRect,
         System::Com::{
-            CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
-            COINIT_APARTMENTTHREADED,
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile,
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
         },
         UI::Shell::{
             FOLDERID_Desktop, FOLDERID_Programs, FileOpenDialog, IFileOpenDialog, IShellLinkW,
@@ -35,7 +32,16 @@ use windows_sys::{
     w,
     Win32::{
         Foundation::*,
-        Graphics::{Dwm::DwmSetWindowAttribute, Gdi::CreateSolidBrush},
+        Graphics::{
+            Dwm::DwmSetWindowAttribute,
+            Gdi::*,
+            GdiPlus::{
+                GdipCreateFromHDC, GdipDeleteGraphics, GdipDisposeImage, GdipDrawImageRectI,
+                GdipGetImageHeight, GdipGetImageWidth, GdipSetInterpolationMode, GdiplusShutdown,
+                GdiplusStartup, GdiplusStartupInput, GpBitmap, GpGraphics,
+                InterpolationModeHighQualityBicubic,
+            },
+        },
         System::{
             LibraryLoader::GetModuleHandleW,
             Threading::{CreateMutexW, CREATE_NO_WINDOW},
@@ -50,74 +56,66 @@ use windows_sys::{
     },
 };
 
+#[link(name = "gdiplus")]
+extern "system" {
+    fn GdipCreateBitmapFromStream(stream: *mut std::ffi::c_void, bitmap: *mut *mut GpBitmap)
+        -> i32;
+}
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const DOC_URL: &str = "https://setup.vesper.invalid/index.html";
-const ART_URL: &str = "https://setup.vesper.invalid/mist.png";
-
-const BIN_VESPER: &[u8] = include_bytes!("../../target/release/vesper-rust.exe");
 const IMG_MIST: &[u8] = include_bytes!("../../assets/mist.png");
-const IMG_NIGHT: &[u8] = include_bytes!("../../assets/night.png");
-const LIC_WV2: &[u8] = include_bytes!("../../assets/WebView2-LICENSE.txt");
-const NOTICES_WV2: &[u8] = include_bytes!("../../assets/WebView2-NOTICE.txt");
-const SETUP_HTML: &str = include_str!("../../ui/setup.html");
-
 const REG_RUN: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-const REG_UNINSTALL: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Vesper";
+const REG_UNINSTALL: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\VesperCEF";
 
-enum Event {
-    Env(Option<ICoreWebView2Environment>),
-    Ready(Option<ICoreWebView2Controller>),
-    Ui(Value),
-    Resize,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    Form,
+    Progress,
+    DoneInstall,
+    DoneUninstall,
 }
 
 enum WorkerEvent {
     Progress(String, u8),
-    Done(String, String),
-    Error(String),
+    Done(bool, String), // is_uninstall, dir
     Running,
+    Error(String),
 }
 
-thread_local! {
-    static UI_QUEUE: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
-}
-static WORKER_QUEUE: OnceLock<Mutex<VecDeque<WorkerEvent>>> = OnceLock::new();
+static WORKER_Q: OnceLock<Mutex<VecDeque<WorkerEvent>>> = OnceLock::new();
 static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 
-fn worker_queue() -> &'static Mutex<VecDeque<WorkerEvent>> {
-    WORKER_QUEUE.get_or_init(|| Mutex::new(VecDeque::new()))
+fn worker_q() -> &'static Mutex<VecDeque<WorkerEvent>> {
+    WORKER_Q.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+fn send_worker(ev: WorkerEvent) {
+    if let Ok(mut q) = worker_q().lock() {
+        q.push_back(ev);
+    }
+    let h = MAIN_HWND.load(Ordering::Acquire) as HWND;
+    if !h.is_null() {
+        unsafe {
+            PostMessageW(h, WM_APP + 1, 0, 0);
+        }
+    }
 }
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn wake_ui() {
-    let hwnd = MAIN_HWND.load(Ordering::Acquire) as HWND;
-    if !hwnd.is_null() {
-        unsafe {
-            PostMessageW(hwnd, WM_APP + 1, 0, 0);
-        }
+unsafe fn take_pwstr(p: PWSTR) -> String {
+    if p.is_null() {
+        return String::new();
     }
-}
-
-fn send(e: Event) {
-    UI_QUEUE.with(|q| q.borrow_mut().push_back(e));
-    wake_ui();
-}
-
-fn send_worker(e: WorkerEvent) {
-    if let Ok(mut q) = worker_queue().lock() {
-        q.push_back(e);
+    let mut len = 0usize;
+    while *p.0.add(len) != 0 {
+        len += 1;
     }
-    wake_ui();
-}
-
-fn default_dir() -> PathBuf {
-    let base = env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\Users\Public"));
-    base.join("Programs").join("Vesper")
+    let s = String::from_utf16_lossy(std::slice::from_raw_parts(p.0, len));
+    CoTaskMemFree(Some(p.0 as _));
+    s
 }
 
 fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
@@ -126,6 +124,13 @@ fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
         let s = take_pwstr(p);
         (!s.is_empty()).then(|| PathBuf::from(s))
     }
+}
+
+fn default_dir() -> PathBuf {
+    let base = env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Users\Public"));
+    base.join("Programs").join("VesperCEF")
 }
 
 fn start_menu_lnk() -> Option<PathBuf> {
@@ -150,7 +155,7 @@ fn desktop_lnk() -> Option<PathBuf> {
 
 fn is_browser_running() -> bool {
     unsafe {
-        let m = CreateMutexW(null(), 0, w!("Local\\VesperRust042"));
+        let m = CreateMutexW(null(), 0, w!("Local\\VesperCef050"));
         if m.is_null() {
             return false;
         }
@@ -208,7 +213,7 @@ unsafe fn create_shortcut(lnk: &Path, target: &Path, workdir: &Path) -> windows:
     Ok(())
 }
 
-unsafe fn pick_folder(owner: HWND, current: &str) -> Option<String> {
+unsafe fn pick_folder(owner: HWND) -> Option<String> {
     let dialog: IFileOpenDialog =
         CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
     let opts = dialog.GetOptions().ok()?;
@@ -217,64 +222,16 @@ unsafe fn pick_folder(owner: HWND, current: &str) -> Option<String> {
         .ok()?;
     let title = wide("Select VESPER installation folder");
     let _ = dialog.SetTitle(PCWSTR(title.as_ptr()));
-    let _ = current;
-    if dialog.Show(Some(windows::Win32::Foundation::HWND(owner))).is_err() {
+    if dialog
+        .Show(Some(windows::Win32::Foundation::HWND(owner)))
+        .is_err()
+    {
         return None;
     }
     let item = dialog.GetResult().ok()?;
     let path = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
     let s = take_pwstr(path);
-    if s.is_empty() {
-        None
-    } else {
-        Some(s)
-    }
-}
-
-fn write_files(dir: &Path) -> std::result::Result<PathBuf, String> {
-    let images = dir.join("images");
-    fs::create_dir_all(&images).map_err(|e| format!("Could not create folder: {e}"))?;
-    let exe = dir.join("VesperRust.exe");
-    fs::write(&exe, BIN_VESPER).map_err(|e| format!("Could not write VesperRust.exe: {e}"))?;
-    fs::write(images.join("mist.png"), IMG_MIST)
-        .map_err(|e| format!("Could not write mist.png: {e}"))?;
-    fs::write(images.join("night.png"), IMG_NIGHT)
-        .map_err(|e| format!("Could not write night.png: {e}"))?;
-    fs::write(dir.join("WebView2-LICENSE.txt"), LIC_WV2)
-        .map_err(|e| format!("Could not write license: {e}"))?;
-    fs::write(dir.join("WebView2-NOTICE.txt"), NOTICES_WV2)
-        .map_err(|e| format!("Could not write notices: {e}"))?;
-    if let Ok(self_exe) = env::current_exe() {
-        let dest = dir.join("Vesper-Setup.exe");
-        if self_exe.canonicalize().ok() != dest.canonicalize().ok() {
-            let _ = fs::copy(&self_exe, &dest);
-        }
-    }
-    Ok(exe)
-}
-
-fn remove_files(dir: &Path) -> std::result::Result<(), String> {
-    for rel in [
-        "VesperRust.exe",
-        "WebView2-LICENSE.txt",
-        "WebView2-NOTICE.txt",
-        r"images\mist.png",
-        r"images\night.png",
-    ] {
-        let p = dir.join(rel);
-        if p.exists() {
-            fs::remove_file(&p).map_err(|e| format!("Could not remove {rel}: {e}"))?;
-        }
-    }
-    let _ = fs::remove_dir(dir.join("images"));
-    if let Ok(self_exe) = env::current_exe() {
-        let dest = dir.join("Vesper-Setup.exe");
-        if self_exe.canonicalize().ok() != dest.canonicalize().ok() {
-            let _ = fs::remove_file(&dest);
-        }
-    }
-    let _ = fs::remove_dir(dir);
-    Ok(())
+    (!s.is_empty()).then_some(s)
 }
 
 fn do_install(
@@ -284,14 +241,38 @@ fn do_install(
     autostart: bool,
     touch_system: bool,
     report: impl Fn(&str, u8),
-) -> std::result::Result<(), String> {
+) -> Result<(), String> {
     if touch_system && is_browser_running() {
         return Err("__RUNNING__".into());
     }
-    report("Copying files…", 28);
-    let exe = write_files(&dir)?;
+    report("Extracting Chromium & VESPER…", 22);
+    fs::create_dir_all(&dir).map_err(|e| format!("Could not create folder: {e}"))?;
+    let self_exe = env::current_exe().map_err(|e| format!("Cannot locate setup exe: {e}"))?;
+    let out = Command::new("tar.exe")
+        .args([
+            "-xf",
+            &self_exe.to_string_lossy(),
+            "-C",
+            &dir.to_string_lossy(),
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("Could not run tar.exe: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("Extraction failed: {}", stderr.trim()));
+    }
+    let exe = dir.join("VesperCEF.exe");
+    if !exe.is_file() {
+        return Err("VesperCEF.exe not found after extraction.".into());
+    }
+    let setup_copy = dir.join("Vesper-Setup.exe");
+    if self_exe.canonicalize().ok() != setup_copy.canonicalize().ok() {
+        let _ = fs::copy(&self_exe, &setup_copy);
+    }
+
     if touch_system {
-        report("Creating shortcuts…", 68);
+        report("Creating shortcuts…", 72);
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             if let Some(lnk) = start_menu_lnk() {
@@ -310,14 +291,14 @@ fn do_install(
             }
             CoUninitialize();
         }
-        report("Registering app…", 88);
-        let exe_quoted = format!("\"{}\"", exe.display());
+        report("Registering app…", 90);
+        let exe_q = format!("\"{}\"", exe.display());
         if autostart {
-            reg_add(REG_RUN, "Vesper", &exe_quoted);
+            reg_add(REG_RUN, "Vesper", &exe_q);
         } else {
             reg_del_val(REG_RUN, "Vesper");
         }
-        let uninst = format!("\"{}\" --uninstall", dir.join("Vesper-Setup.exe").display());
+        let uninst = format!("\"{}\" --uninstall", setup_copy.display());
         reg_add(REG_UNINSTALL, "DisplayName", "VESPER");
         reg_add(REG_UNINSTALL, "DisplayVersion", VERSION);
         reg_add(REG_UNINSTALL, "Publisher", "Vesper");
@@ -329,7 +310,7 @@ fn do_install(
     Ok(())
 }
 
-fn do_uninstall(dir: PathBuf, touch_system: bool, report: impl Fn(&str, u8)) -> std::result::Result<(), String> {
+fn do_uninstall(dir: PathBuf, touch_system: bool, report: impl Fn(&str, u8)) -> Result<(), String> {
     if touch_system && is_browser_running() {
         return Err("__RUNNING__".into());
     }
@@ -344,356 +325,958 @@ fn do_uninstall(dir: PathBuf, touch_system: bool, report: impl Fn(&str, u8)) -> 
         reg_del_val(REG_RUN, "Vesper");
         reg_del_key(REG_UNINSTALL);
     }
-    report("Removing files…", 72);
-    remove_files(&dir)?;
+    report("Removing files…", 75);
+    let self_canon = env::current_exe().ok().and_then(|p| p.canonicalize().ok());
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if self_canon.is_some() && p.canonicalize().ok() == self_canon {
+                continue;
+            }
+            if p.is_dir() {
+                let _ = fs::remove_dir_all(&p);
+            } else {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+    let _ = fs::remove_dir(&dir);
     report("Done", 100);
     Ok(())
 }
 
-unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    match msg {
-        WM_SIZE => {
-            send(Event::Resize);
-            0
-        }
-        WM_DESTROY => {
-            PostQuitMessage(0);
-            0
-        }
-        _ => DefWindowProcW(h, msg, wp, lp),
-    }
+// ---------- Native dark double-buffered GDI/GDI+ UI (Zero WebView2 / Zero Edge!) ----------
+
+struct HitRect {
+    id: u32,
+    r: RECT,
 }
 
-struct SetupApp {
+const HIT_BROWSE: u32 = 1;
+const HIT_CHK_START: u32 = 2;
+const HIT_CHK_DESK: u32 = 3;
+const HIT_CHK_AUTO: u32 = 4;
+const HIT_PRIMARY: u32 = 5;
+const HIT_SECONDARY: u32 = 6;
+
+struct UiState {
     hwnd: HWND,
-    wv_dir: PathBuf,
-    ctrl: Option<ICoreWebView2Controller>,
-    core: Option<ICoreWebView2>,
-    uninstall_only: bool,
+    dpi: i32,
+    screen: Screen,
+    dir: PathBuf,
+    installed: bool,
+    start: bool,
+    desktop: bool,
+    autostart: bool,
+    prog_title: String,
+    prog_step: String,
+    prog_pct: u8,
+    hover: u32,
+    hits: Vec<HitRect>,
+    art: *mut GpBitmap,
     busy: bool,
 }
 
-impl SetupApp {
-    unsafe fn post(&self, v: Value) {
-        if let Some(core) = &self.core {
-            let w = wide(&v.to_string());
-            let _ = core.PostWebMessageAsJson(PCWSTR(w.as_ptr()));
+thread_local! {
+    static UI: RefCell<Option<UiState>> = const { RefCell::new(None) };
+}
+
+fn sc(v: i32, dpi: i32) -> i32 {
+    v * dpi / 96
+}
+
+fn pt_in(r: &RECT, x: i32, y: i32) -> bool {
+    x >= r.left && x < r.right && y >= r.top && y < r.bottom
+}
+
+unsafe fn make_font(dpi: i32, px: i32, weight: i32) -> HFONT {
+    CreateFontW(
+        -sc(px, dpi),
+        0,
+        0,
+        0,
+        weight,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        5,
+        0,
+        w!("Segoe UI"),
+    )
+}
+
+unsafe fn fill_round(dc: HDC, r: RECT, rad: i32, fill: u32, border: Option<u32>) {
+    let br = CreateSolidBrush(fill);
+    let pen = match border {
+        Some(c) => CreatePen(PS_SOLID, 1, c),
+        None => CreatePen(PS_NULL, 0, 0),
+    };
+    let old_b = SelectObject(dc, br as _);
+    let old_p = SelectObject(dc, pen as _);
+    RoundRect(dc, r.left, r.top, r.right, r.bottom, rad, rad);
+    SelectObject(dc, old_b);
+    SelectObject(dc, old_p);
+    DeleteObject(br as _);
+    DeleteObject(pen as _);
+}
+
+unsafe fn draw_text(dc: HDC, font: HFONT, color: u32, text: &str, mut r: RECT, flags: u32) {
+    let old = SelectObject(dc, font as _);
+    SetTextColor(dc, color);
+    SetBkMode(dc, TRANSPARENT as i32);
+    let w = wide(text);
+    DrawTextW(dc, w.as_ptr(), (w.len() - 1) as i32, &mut r, flags);
+    SelectObject(dc, old);
+}
+
+unsafe fn paint(st: &mut UiState) {
+    let mut ps: PAINTSTRUCT = std::mem::zeroed();
+    let hdc = BeginPaint(st.hwnd, &mut ps);
+    let mut cr = RECT::default();
+    GetClientRect(st.hwnd, &mut cr);
+    let w = cr.right.max(1);
+    let h = cr.bottom.max(1);
+    let d = st.dpi;
+
+    let mem = CreateCompatibleDC(hdc);
+    let bmp = CreateCompatibleBitmap(hdc, w, h);
+    let old_bmp = SelectObject(mem, bmp as _);
+
+    // Colors (BGR format for Win32 COLORREF)
+    let c_panel = 0x00181311; // #111318
+    let c_field = 0x00221B18; // #181b22
+    let c_line = 0x00342A26; // #262a34
+    let c_hover = 0x002F2521;
+    let c_text = 0x00FBF5F4;
+    let c_muted = 0x00B0A29B;
+    let c_white = 0x00FFFFFF;
+    let c_white_h = 0x00F2EAE7;
+    let c_ink = 0x00140F0D;
+    let c_danger = 0x00848AFF;
+
+    let bg = CreateSolidBrush(c_panel);
+    FillRect(mem, &cr, bg);
+    DeleteObject(bg as _);
+
+    let art_w = sc(288, d);
+    // Left art column via GDI+
+    if !st.art.is_null() {
+        let mut g: *mut GpGraphics = null_mut();
+        if GdipCreateFromHDC(mem, &mut g) == 0 && !g.is_null() {
+            let mut iw = 0u32;
+            let mut ih = 0u32;
+            GdipGetImageWidth(st.art as _, &mut iw);
+            GdipGetImageHeight(st.art as _, &mut ih);
+            GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
+            let scale = (art_w as f32 / iw.max(1) as f32).max(h as f32 / ih.max(1) as f32);
+            let dw = (iw as f32 * scale) as i32;
+            let dh = (ih as f32 * scale) as i32;
+            let ox = -((dw - art_w) * 28 / 100);
+            let oy = -((dh - h) * 14 / 100);
+            let clip = CreateRectRgn(0, 0, art_w, h);
+            SelectClipRgn(mem, clip);
+            GdipDrawImageRectI(g, st.art as _, ox, oy, dw, dh);
+            SelectClipRgn(mem, null_mut());
+            DeleteObject(clip as _);
+            GdipDeleteGraphics(g);
         }
     }
-    unsafe fn layout(&self) {
-        if let Some(c) = &self.ctrl {
-            let mut r = RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
+    // Bottom dark gradient band on art + VESPER brand
+    let grad_h = sc(120, d);
+    let band = RECT {
+        left: 0,
+        top: h - grad_h,
+        right: art_w,
+        bottom: h,
+    };
+    let dark_br = CreateSolidBrush(0x000C0908);
+    // Simple subtle bottom scrim for legibility
+    let scrim = RECT {
+        left: 0,
+        top: h - sc(74, d),
+        right: art_w,
+        bottom: h,
+    };
+    FillRect(mem, &scrim, dark_br);
+    DeleteObject(dark_br as _);
+    let _ = band;
+
+    let f_brand = make_font(d, 26, 700);
+    draw_text(
+        mem,
+        f_brand,
+        c_white,
+        "V  VESPER",
+        RECT {
+            left: sc(22, d),
+            top: h - sc(54, d),
+            right: art_w - sc(16, d),
+            bottom: h - sc(16, d),
+        },
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+    );
+    DeleteObject(f_brand as _);
+
+    // Divider line
+    let div_br = CreateSolidBrush(c_line);
+    FillRect(
+        mem,
+        &RECT {
+            left: art_w,
+            top: 0,
+            right: art_w + 1,
+            bottom: h,
+        },
+        div_br,
+    );
+    DeleteObject(div_br as _);
+
+    // Right panel
+    let px = art_w + sc(34, d);
+    let pr = w - sc(34, d);
+    let pw = (pr - px).max(100);
+
+    let f_meta_b = make_font(d, 12, 600);
+    let f_meta = make_font(d, 12, 400);
+    let f_h1 = make_font(d, 25, 600);
+    let f_sub = make_font(d, 13, 400);
+    let f_lbl = make_font(d, 12, 400);
+    let f_btn = make_font(d, 14, 600);
+    let f_chk = make_font(d, 13, 400);
+
+    draw_text(
+        mem,
+        f_meta_b,
+        c_text,
+        "VESPER",
+        RECT {
+            left: px,
+            top: sc(26, d),
+            right: px + sc(62, d),
+            bottom: sc(46, d),
+        },
+        DT_LEFT | DT_SINGLELINE,
+    );
+    draw_text(
+        mem,
+        f_meta,
+        c_muted,
+        &format!("Windows x64 / {VERSION} (Native CEF)"),
+        RECT {
+            left: px + sc(66, d),
+            top: sc(26, d),
+            right: pr,
+            bottom: sc(46, d),
+        },
+        DT_LEFT | DT_SINGLELINE,
+    );
+
+    st.hits.clear();
+
+    match st.screen {
+        Screen::Form => {
+            let (title, sub, primary_lbl) = if st.installed {
+                (
+                    "Update VESPER?",
+                    "Native Chromium (CEF), Minimal top bar, Privacy & Security and Memory Saver. Tabs and settings are preserved.",
+                    format!("Update to {VERSION}"),
+                )
+            } else {
+                (
+                    "Install VESPER",
+                    "Choose folder and shortcuts. Standalone Chromium core — no Edge WebView2 required.",
+                    "Install VESPER".into(),
+                )
             };
-            GetClientRect(self.hwnd, &mut r);
-            let _ = c.SetBounds(WRect {
-                left: r.left,
-                top: r.top,
-                right: r.right,
-                bottom: r.bottom,
-            });
-            let _ = c.SetIsVisible(true);
-        }
-    }
-    unsafe fn send_init(&self, dir: &Path) {
-        let installed = dir.join("VesperRust.exe").is_file();
-        let start = if installed {
-            start_menu_lnk().is_some_and(|p| p.exists())
-        } else {
-            true
-        };
-        let desktop = if installed {
-            desktop_lnk().is_some_and(|p| p.exists())
-        } else {
-            true
-        };
-        let autostart = reg_query_exists(REG_RUN, "Vesper");
-        self.post(json!({
-            "kind": "init",
-            "version": VERSION,
-            "dir": dir.to_string_lossy(),
-            "installed": installed,
-            "start": start,
-            "desktop": desktop,
-            "autostart": autostart,
-            "uninstallOnly": self.uninstall_only,
-        }));
-    }
-    unsafe fn handle_ui(&mut self, v: Value) {
-        let action = v["action"].as_str().unwrap_or("");
-        match action {
-            "ready" => {
-                let dir = default_dir();
-                self.send_init(&dir);
-            }
-            "browse" => {
-                let cur = v["dir"].as_str().unwrap_or("");
-                if let Some(chosen) = pick_folder(self.hwnd, cur) {
-                    let p = PathBuf::from(&chosen);
-                    let installed = p.join("VesperRust.exe").is_file();
-                    self.post(json!({"kind": "dir", "dir": chosen, "installed": installed}));
-                }
-            }
-            "install" => {
-                if self.busy {
-                    return;
-                }
-                let dir_str = v["dir"].as_str().unwrap_or("").trim().to_string();
-                if dir_str.is_empty() {
-                    return;
-                }
-                let dir = PathBuf::from(&dir_str);
-                let start = v["start"].as_bool().unwrap_or(true);
-                let desktop = v["desktop"].as_bool().unwrap_or(true);
-                let autostart = v["autostart"].as_bool().unwrap_or(false);
-                self.busy = true;
-                thread::spawn(move || {
-                    let res = do_install(dir.clone(), start, desktop, autostart, true, |s, p| {
-                        send_worker(WorkerEvent::Progress(s.into(), p));
-                        thread::sleep(Duration::from_millis(140));
-                    });
-                    match res {
-                        Ok(()) => send_worker(WorkerEvent::Done(
-                            "install".into(),
-                            dir.to_string_lossy().into_owned(),
-                        )),
-                        Err(e) if e == "__RUNNING__" => send_worker(WorkerEvent::Running),
-                        Err(e) => send_worker(WorkerEvent::Error(e)),
-                    }
-                });
-            }
-            "uninstall" => {
-                if self.busy {
-                    return;
-                }
-                let dir_str = v["dir"].as_str().unwrap_or("").trim().to_string();
-                let dir = if dir_str.is_empty() {
-                    default_dir()
-                } else {
-                    PathBuf::from(&dir_str)
+            draw_text(
+                mem,
+                f_h1,
+                c_text,
+                title,
+                RECT {
+                    left: px,
+                    top: sc(56, d),
+                    right: pr,
+                    bottom: sc(92, d),
+                },
+                DT_LEFT | DT_SINGLELINE,
+            );
+            draw_text(
+                mem,
+                f_sub,
+                c_muted,
+                sub,
+                RECT {
+                    left: px,
+                    top: sc(96, d),
+                    right: pr,
+                    bottom: sc(136, d),
+                },
+                DT_LEFT | DT_WORDBREAK,
+            );
+            draw_text(
+                mem,
+                f_lbl,
+                c_muted,
+                "VESPER folder",
+                RECT {
+                    left: px,
+                    top: sc(146, d),
+                    right: pr,
+                    bottom: sc(166, d),
+                },
+                DT_LEFT | DT_SINGLELINE,
+            );
+            let btn_w = if st.installed { 0 } else { sc(78, d) };
+            let gap = if st.installed { 0 } else { sc(8, d) };
+            let path_r = RECT {
+                left: px,
+                top: sc(168, d),
+                right: pr - btn_w - gap,
+                bottom: sc(206, d),
+            };
+            fill_round(mem, path_r, sc(10, d), c_field, Some(c_line));
+            draw_text(
+                mem,
+                f_chk,
+                c_text,
+                &st.dir.to_string_lossy(),
+                RECT {
+                    left: path_r.left + sc(12, d),
+                    top: path_r.top,
+                    right: path_r.right - sc(10, d),
+                    bottom: path_r.bottom,
+                },
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_PATH_ELLIPSIS,
+            );
+            if !st.installed {
+                let br_r = RECT {
+                    left: pr - btn_w,
+                    top: sc(168, d),
+                    right: pr,
+                    bottom: sc(206, d),
                 };
-                self.busy = true;
-                thread::spawn(move || {
-                    let res = do_uninstall(dir.clone(), true, |s, p| {
-                        send_worker(WorkerEvent::Progress(s.into(), p));
-                        thread::sleep(Duration::from_millis(140));
-                    });
-                    match res {
-                        Ok(()) => send_worker(WorkerEvent::Done(
-                            "uninstall".into(),
-                            dir.to_string_lossy().into_owned(),
-                        )),
-                        Err(e) if e == "__RUNNING__" => send_worker(WorkerEvent::Running),
-                        Err(e) => send_worker(WorkerEvent::Error(e)),
-                    }
+                fill_round(
+                    mem,
+                    br_r,
+                    sc(10, d),
+                    if st.hover == HIT_BROWSE { c_hover } else { c_field },
+                    Some(c_line),
+                );
+                draw_text(
+                    mem,
+                    f_chk,
+                    c_text,
+                    "Change",
+                    br_r,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+                st.hits.push(HitRect {
+                    id: HIT_BROWSE,
+                    r: br_r,
                 });
             }
-            "launch" => {
-                let dir = v["dir"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .map(PathBuf::from)
-                    .unwrap_or_else(default_dir);
-                let exe = dir.join("VesperRust.exe");
-                let _ = Command::new(&exe).current_dir(&dir).spawn();
-                DestroyWindow(self.hwnd);
+
+            // 3 Checkboxes
+            let checks = [
+                (HIT_CHK_START, st.start, "Add to Start menu"),
+                (HIT_CHK_DESK, st.desktop, "Create Desktop shortcut"),
+                (HIT_CHK_AUTO, st.autostart, "Launch on Windows startup"),
+            ];
+            let mut cy = sc(226, d);
+            for (cid, checked, label) in checks {
+                let row = RECT {
+                    left: px,
+                    top: cy,
+                    right: pr,
+                    bottom: cy + sc(26, d),
+                };
+                let box_r = RECT {
+                    left: px,
+                    top: cy + sc(4, d),
+                    right: px + sc(18, d),
+                    bottom: cy + sc(22, d),
+                };
+                fill_round(
+                    mem,
+                    box_r,
+                    sc(5, d),
+                    if checked { c_white } else { c_field },
+                    Some(if checked { c_white } else { 0x00605048 }),
+                );
+                if checked {
+                    let f_tick = make_font(d, 12, 700);
+                    draw_text(
+                        mem,
+                        f_tick,
+                        c_ink,
+                        "✓",
+                        box_r,
+                        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                    );
+                    DeleteObject(f_tick as _);
+                }
+                draw_text(
+                    mem,
+                    f_chk,
+                    c_text,
+                    label,
+                    RECT {
+                        left: px + sc(28, d),
+                        top: cy,
+                        right: pr,
+                        bottom: cy + sc(26, d),
+                    },
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                );
+                st.hits.push(HitRect { id: cid, r: row });
+                cy += sc(31, d);
             }
-            "close" => {
-                DestroyWindow(self.hwnd);
+
+            // Primary button
+            let p_top = if st.installed { h - sc(108, d) } else { h - sc(74, d) };
+            let p_r = RECT {
+                left: px,
+                top: p_top,
+                right: pr,
+                bottom: p_top + sc(44, d),
+            };
+            fill_round(
+                mem,
+                p_r,
+                sc(11, d),
+                if st.hover == HIT_PRIMARY { c_white_h } else { c_white },
+                None,
+            );
+            draw_text(
+                mem,
+                f_btn,
+                c_ink,
+                &primary_lbl,
+                p_r,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+            st.hits.push(HitRect {
+                id: HIT_PRIMARY,
+                r: p_r,
+            });
+
+            if st.installed {
+                let s_r = RECT {
+                    left: px,
+                    top: p_r.bottom + sc(10, d),
+                    right: pr,
+                    bottom: p_r.bottom + sc(44, d),
+                };
+                if st.hover == HIT_SECONDARY {
+                    fill_round(mem, s_r, sc(10, d), 0x001E1928, None);
+                }
+                draw_text(
+                    mem,
+                    f_chk,
+                    if st.hover == HIT_SECONDARY { c_danger } else { c_muted },
+                    "Uninstall browser",
+                    s_r,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+                st.hits.push(HitRect {
+                    id: HIT_SECONDARY,
+                    r: s_r,
+                });
             }
-            _ => {}
         }
-    }
-    unsafe fn init_webview(&mut self, c: ICoreWebView2Controller) {
-        let Ok(core) = c.CoreWebView2() else {
-            return;
-        };
-        if let Ok(s) = core.Settings() {
-            let _ = s.SetAreHostObjectsAllowed(false);
-            let _ = s.SetAreDefaultContextMenusEnabled(false);
-            let _ = s.SetAreDevToolsEnabled(false);
-            let _ = s.SetIsZoomControlEnabled(false);
-            let _ = s.SetIsStatusBarEnabled(false);
-            let _ = s.SetIsWebMessageEnabled(true);
+        Screen::Progress => {
+            draw_text(
+                mem,
+                f_h1,
+                c_text,
+                &st.prog_title,
+                RECT {
+                    left: px,
+                    top: sc(56, d),
+                    right: pr,
+                    bottom: sc(92, d),
+                },
+                DT_LEFT | DT_SINGLELINE,
+            );
+            draw_text(
+                mem,
+                f_sub,
+                c_muted,
+                "Please wait for the operation to finish.",
+                RECT {
+                    left: px,
+                    top: sc(96, d),
+                    right: pr,
+                    bottom: sc(122, d),
+                },
+                DT_LEFT | DT_SINGLELINE,
+            );
+            draw_text(
+                mem,
+                f_chk,
+                c_muted,
+                &st.prog_step,
+                RECT {
+                    left: px,
+                    top: sc(158, d),
+                    right: pr - sc(50, d),
+                    bottom: sc(180, d),
+                },
+                DT_LEFT | DT_SINGLELINE,
+            );
+            draw_text(
+                mem,
+                f_chk,
+                c_text,
+                &format!("{}%", st.prog_pct),
+                RECT {
+                    left: pr - sc(50, d),
+                    top: sc(158, d),
+                    right: pr,
+                    bottom: sc(180, d),
+                },
+                DT_RIGHT | DT_SINGLELINE,
+            );
+            let bar_r = RECT {
+                left: px,
+                top: sc(190, d),
+                right: pr,
+                bottom: sc(198, d),
+            };
+            fill_round(mem, bar_r, sc(6, d), 0x0029201C, None);
+            let fill_w = (pw as u32 * st.prog_pct as u32 / 100) as i32;
+            if fill_w > 0 {
+                let fill_r = RECT {
+                    left: px,
+                    top: sc(190, d),
+                    right: px + fill_w.max(sc(8, d)),
+                    bottom: sc(198, d),
+                };
+                fill_round(mem, fill_r, sc(6, d), c_white, None);
+            }
         }
-        if let Ok(c2) = c.cast::<ICoreWebView2Controller2>() {
-            let _ = c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
-                A: 255,
-                R: 11,
-                G: 12,
-                B: 16,
+        Screen::DoneInstall => {
+            draw_text(
+                mem,
+                f_h1,
+                c_text,
+                "All set",
+                RECT {
+                    left: px,
+                    top: sc(56, d),
+                    right: pr,
+                    bottom: sc(92, d),
+                },
+                DT_LEFT | DT_SINGLELINE,
+            );
+            draw_text(
+                mem,
+                f_sub,
+                c_muted,
+                &format!("VESPER {VERSION} is installed. You can launch the browser now."),
+                RECT {
+                    left: px,
+                    top: sc(96, d),
+                    right: pr,
+                    bottom: sc(136, d),
+                },
+                DT_LEFT | DT_WORDBREAK,
+            );
+            draw_text(
+                mem,
+                f_lbl,
+                c_muted,
+                "VESPER folder",
+                RECT {
+                    left: px,
+                    top: sc(146, d),
+                    right: pr,
+                    bottom: sc(166, d),
+                },
+                DT_LEFT | DT_SINGLELINE,
+            );
+            let path_r = RECT {
+                left: px,
+                top: sc(168, d),
+                right: pr,
+                bottom: sc(206, d),
+            };
+            fill_round(mem, path_r, sc(10, d), c_field, Some(c_line));
+            draw_text(
+                mem,
+                f_chk,
+                c_text,
+                &st.dir.to_string_lossy(),
+                RECT {
+                    left: path_r.left + sc(12, d),
+                    top: path_r.top,
+                    right: path_r.right - sc(12, d),
+                    bottom: path_r.bottom,
+                },
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_PATH_ELLIPSIS,
+            );
+            let p_r = RECT {
+                left: px,
+                top: h - sc(108, d),
+                right: pr,
+                bottom: h - sc(64, d),
+            };
+            fill_round(
+                mem,
+                p_r,
+                sc(11, d),
+                if st.hover == HIT_PRIMARY { c_white_h } else { c_white },
+                None,
+            );
+            draw_text(
+                mem,
+                f_btn,
+                c_ink,
+                "Launch VESPER",
+                p_r,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+            st.hits.push(HitRect {
+                id: HIT_PRIMARY,
+                r: p_r,
+            });
+            let s_r = RECT {
+                left: px,
+                top: p_r.bottom + sc(10, d),
+                right: pr,
+                bottom: p_r.bottom + sc(44, d),
+            };
+            if st.hover == HIT_SECONDARY {
+                fill_round(mem, s_r, sc(10, d), c_hover, None);
+            }
+            draw_text(
+                mem,
+                f_chk,
+                c_muted,
+                "Close",
+                s_r,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+            st.hits.push(HitRect {
+                id: HIT_SECONDARY,
+                r: s_r,
             });
         }
-        let Ok(env) = core.cast::<ICoreWebView2_2>().and_then(|v| v.Environment()) else {
-            return;
-        };
-        let mut token = 0;
-        let filter = wide("https://setup.vesper.invalid/*");
-        let _ = core.AddWebResourceRequestedFilter(
-            PCWSTR(filter.as_ptr()),
-            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-        );
-        let _ = core.add_WebResourceRequested(
-            &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
-                if let Some(a) = args {
-                    let mut u = PWSTR::null();
-                    a.Request()?.Uri(&mut u)?;
-                    let uri = take_pwstr(u);
-                    let (bytes, ctype): (&[u8], _) = if uri == DOC_URL {
-                        (
-                            SETUP_HTML.as_bytes(),
-                            windows::core::w!("Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store"),
-                        )
-                    } else if uri == ART_URL {
-                        (
-                            IMG_MIST,
-                            windows::core::w!("Content-Type: image/png\r\nCache-Control: no-store"),
-                        )
+        Screen::DoneUninstall => {
+            draw_text(
+                mem,
+                f_h1,
+                c_text,
+                "VESPER uninstalled",
+                RECT {
+                    left: px,
+                    top: sc(56, d),
+                    right: pr,
+                    bottom: sc(92, d),
+                },
+                DT_LEFT | DT_SINGLELINE,
+            );
+            draw_text(
+                mem,
+                f_sub,
+                c_muted,
+                "Your profile and personal data remain on this PC.",
+                RECT {
+                    left: px,
+                    top: sc(96, d),
+                    right: pr,
+                    bottom: sc(136, d),
+                },
+                DT_LEFT | DT_WORDBREAK,
+            );
+            let p_r = RECT {
+                left: px,
+                top: h - sc(74, d),
+                right: pr,
+                bottom: h - sc(30, d),
+            };
+            fill_round(
+                mem,
+                p_r,
+                sc(11, d),
+                if st.hover == HIT_PRIMARY { c_white_h } else { c_white },
+                None,
+            );
+            draw_text(
+                mem,
+                f_btn,
+                c_ink,
+                "Close",
+                p_r,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+            st.hits.push(HitRect {
+                id: HIT_PRIMARY,
+                r: p_r,
+            });
+        }
+    }
+
+    for f in [f_meta_b, f_meta, f_h1, f_sub, f_lbl, f_btn, f_chk] {
+        DeleteObject(f as _);
+    }
+
+    BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, old_bmp);
+    DeleteObject(bmp as _);
+    DeleteDC(mem);
+    EndPaint(st.hwnd, &ps);
+}
+
+unsafe fn drain_worker() {
+    loop {
+        let next = worker_q().lock().ok().and_then(|mut q| q.pop_front());
+        let Some(ev) = next else { break };
+        UI.with(|c| {
+            if let Some(st) = c.borrow_mut().as_mut() {
+                match ev {
+                    WorkerEvent::Progress(step, pct) => {
+                        st.prog_step = step;
+                        st.prog_pct = pct;
+                    }
+                    WorkerEvent::Done(is_uninst, dir) => {
+                        st.busy = false;
+                        st.dir = PathBuf::from(dir);
+                        st.screen = if is_uninst {
+                            Screen::DoneUninstall
+                        } else {
+                            Screen::DoneInstall
+                        };
+                    }
+                    WorkerEvent::Running => {
+                        st.busy = false;
+                        st.screen = Screen::Form;
+                        InvalidateRect(st.hwnd, null(), 0);
+                        MessageBoxW(
+                            st.hwnd,
+                            w!("Close all VESPER windows first (check the system tray icon -> Exit), then try again."),
+                            w!("VESPER is running"),
+                            MB_OK | MB_ICONWARNING,
+                        );
+                    }
+                    WorkerEvent::Error(msg) => {
+                        st.busy = false;
+                        st.screen = Screen::Form;
+                        InvalidateRect(st.hwnd, null(), 0);
+                        let w = wide(&msg);
+                        MessageBoxW(st.hwnd, w.as_ptr(), w!("VESPER Setup"), MB_OK | MB_ICONERROR);
+                    }
+                }
+                InvalidateRect(st.hwnd, null(), 0);
+            }
+        });
+    }
+}
+
+unsafe fn handle_click(id: u32) {
+    UI.with(|c| {
+        if let Some(st) = c.borrow_mut().as_mut() {
+            match (st.screen, id) {
+                (Screen::Form, HIT_BROWSE) => {
+                    if let Some(chosen) = pick_folder(st.hwnd) {
+                        st.dir = PathBuf::from(chosen);
+                        st.installed = st.dir.join("VesperCEF.exe").is_file();
+                    }
+                }
+                (Screen::Form, HIT_CHK_START) => st.start = !st.start,
+                (Screen::Form, HIT_CHK_DESK) => st.desktop = !st.desktop,
+                (Screen::Form, HIT_CHK_AUTO) => st.autostart = !st.autostart,
+                (Screen::Form, HIT_PRIMARY) if !st.busy => {
+                    st.busy = true;
+                    st.screen = Screen::Progress;
+                    st.prog_title = if st.installed {
+                        "Updating VESPER".into()
                     } else {
-                        return Ok(());
+                        "Installing VESPER".into()
                     };
-                    if let Some(stream) = SHCreateMemStream(Some(bytes)) {
-                        let resp = env.CreateWebResourceResponse(
-                            &stream,
-                            200,
-                            windows::core::w!("OK"),
-                            ctype,
-                        )?;
-                        a.SetResponse(&resp)?;
-                    }
+                    st.prog_step = "Preparing…".into();
+                    st.prog_pct = 5;
+                    let dir = st.dir.clone();
+                    let (start, desk, auto) = (st.start, st.desktop, st.autostart);
+                    thread::spawn(move || {
+                        let res = do_install(dir.clone(), start, desk, auto, true, |s, p| {
+                            send_worker(WorkerEvent::Progress(s.into(), p));
+                            thread::sleep(Duration::from_millis(80));
+                        });
+                        match res {
+                            Ok(()) => send_worker(WorkerEvent::Done(
+                                false,
+                                dir.to_string_lossy().into_owned(),
+                            )),
+                            Err(e) if e == "__RUNNING__" => send_worker(WorkerEvent::Running),
+                            Err(e) => send_worker(WorkerEvent::Error(e)),
+                        }
+                    });
                 }
-                Ok(())
-            })),
-            &mut token,
-        );
-        let _ = core.add_NavigationStarting(
-            &NavigationStartingEventHandler::create(Box::new(|_, args| {
-                if let Some(a) = args {
-                    let mut u = PWSTR::null();
-                    a.Uri(&mut u)?;
-                    if take_pwstr(u) != DOC_URL {
-                        a.SetCancel(true)?;
-                    }
-                }
-                Ok(())
-            })),
-            &mut token,
-        );
-        let _ = core.add_WebMessageReceived(
-            &WebMessageReceivedEventHandler::create(Box::new(|_, args| {
-                if let Some(a) = args {
-                    let mut s = PWSTR::null();
-                    a.WebMessageAsJson(&mut s)?;
-                    if let Ok(v) = serde_json::from_str::<Value>(&take_pwstr(s)) {
-                        send(Event::Ui(v));
-                    }
-                }
-                Ok(())
-            })),
-            &mut token,
-        );
-        let url = wide(DOC_URL);
-        let _ = core.Navigate(PCWSTR(url.as_ptr()));
-        self.core = Some(core);
-        self.ctrl = Some(c);
-        self.layout();
-    }
-    unsafe fn drain(&mut self) {
-        while let Some(e) = UI_QUEUE.with(|q| q.borrow_mut().pop_front()) {
-            match e {
-                Event::Env(Some(env)) => {
-                    let h = self.hwnd;
-                    let _ = env.CreateCoreWebView2Controller(
-                        windows::Win32::Foundation::HWND(h),
-                        &CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
-                            |hr, c| {
-                                send(Event::Ready(if hr.is_ok() { c } else { None }));
-                                Ok(())
-                            },
-                        )),
+                (Screen::Form, HIT_SECONDARY) if st.installed && !st.busy => {
+                    let ans = MessageBoxW(
+                        st.hwnd,
+                        w!("Remove VESPER and its shortcuts? Your profile, bookmarks, notes and settings will remain on this PC."),
+                        w!("Uninstall VESPER?"),
+                        MB_YESNO | MB_ICONQUESTION,
                     );
+                    if ans == IDYES {
+                        st.busy = true;
+                        st.screen = Screen::Progress;
+                        st.prog_title = "Uninstalling VESPER".into();
+                        st.prog_step = "Removing shortcuts…".into();
+                        st.prog_pct = 15;
+                        let dir = st.dir.clone();
+                        thread::spawn(move || {
+                            let res = do_uninstall(dir.clone(), true, |s, p| {
+                                send_worker(WorkerEvent::Progress(s.into(), p));
+                                thread::sleep(Duration::from_millis(80));
+                            });
+                            match res {
+                                Ok(()) => send_worker(WorkerEvent::Done(
+                                    true,
+                                    dir.to_string_lossy().into_owned(),
+                                )),
+                                Err(e) if e == "__RUNNING__" => send_worker(WorkerEvent::Running),
+                                Err(e) => send_worker(WorkerEvent::Error(e)),
+                            }
+                        });
+                    }
                 }
-                Event::Env(None) | Event::Ready(None) => {
-                    MessageBoxW(
-                        self.hwnd,
-                        w!("Microsoft Edge WebView2 Runtime is required to run VESPER Setup."),
-                        w!("VESPER Setup"),
-                        MB_OK | MB_ICONERROR,
-                    );
-                    DestroyWindow(self.hwnd);
+                (Screen::DoneInstall, HIT_PRIMARY) => {
+                    let exe = st.dir.join("VesperCEF.exe");
+                    let _ = Command::new(&exe).current_dir(&st.dir).spawn();
+                    DestroyWindow(st.hwnd);
+                    return;
                 }
-                Event::Ready(Some(c)) => self.init_webview(c),
-                Event::Ui(v) => self.handle_ui(v),
-                Event::Resize => self.layout(),
+                (Screen::DoneInstall, HIT_SECONDARY) | (Screen::DoneUninstall, HIT_PRIMARY) => {
+                    DestroyWindow(st.hwnd);
+                    return;
+                }
+                _ => return,
             }
+            InvalidateRect(st.hwnd, null(), 0);
         }
-        loop {
-            let next = worker_queue().lock().ok().and_then(|mut q| q.pop_front());
-            let Some(e) = next else { break };
-            match e {
-                WorkerEvent::Progress(step, pct) => {
-                    self.post(json!({"kind": "progress", "step": step, "pct": pct}));
+    });
+}
+
+unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => {
+            UI.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    paint(st);
                 }
-                WorkerEvent::Done(mode, dir) => {
-                    self.busy = false;
-                    self.post(json!({"kind": "done", "mode": mode, "dir": dir}));
+            });
+            return 0;
+        }
+        WM_ERASEBKGND => return 1,
+        WM_MOUSEMOVE => {
+            let x = (lp as i16) as i32;
+            let y = ((lp >> 16) as i16) as i32;
+            UI.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    let hit = st
+                        .hits
+                        .iter()
+                        .find(|hr| pt_in(&hr.r, x, y))
+                        .map(|hr| hr.id)
+                        .unwrap_or(0);
+                    if hit != st.hover {
+                        st.hover = hit;
+                        InvalidateRect(h, null(), 0);
+                    }
+                    SetCursor(LoadCursorW(
+                        null_mut(),
+                        if hit != 0 { IDC_HAND } else { IDC_ARROW },
+                    ));
                 }
-                WorkerEvent::Running => {
-                    self.busy = false;
-                    self.post(json!({"kind": "running"}));
-                }
-                WorkerEvent::Error(msg) => {
-                    self.busy = false;
-                    self.post(json!({"kind": "error", "message": msg}));
-                }
+            });
+            return 0;
+        }
+        WM_LBUTTONUP => {
+            let x = (lp as i16) as i32;
+            let y = ((lp >> 16) as i16) as i32;
+            let hit = UI.with(|c| {
+                c.borrow()
+                    .as_ref()
+                    .and_then(|st| st.hits.iter().find(|hr| pt_in(&hr.r, x, y)).map(|hr| hr.id))
+                    .unwrap_or(0)
+            });
+            if hit != 0 {
+                handle_click(hit);
             }
+            return 0;
         }
+        x if x == WM_APP + 1 => {
+            drain_worker();
+            return 0;
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            return 0;
+        }
+        _ => {}
     }
+    DefWindowProcW(h, msg, wp, lp)
 }
 
 fn main() {
     let args: Vec<String> = env::args().collect();
-    // Offline synthetic test hooks (do not touch real Start Menu, Desktop or Registry).
     if args.len() >= 3 && args[1] == "--test-install" {
-        let dir = PathBuf::from(&args[2]);
-        if let Err(e) = do_install(dir, false, false, false, false, |_, _| {}) {
+        if let Err(e) = do_install(PathBuf::from(&args[2]), false, false, false, false, |_, _| {})
+        {
             eprintln!("{e}");
             std::process::exit(1);
         }
         return;
     }
     if args.len() >= 3 && args[1] == "--test-uninstall" {
-        let dir = PathBuf::from(&args[2]);
-        if let Err(e) = do_uninstall(dir, false, |_, _| {}) {
+        if let Err(e) = do_uninstall(PathBuf::from(&args[2]), false, |_, _| {}) {
             eprintln!("{e}");
             std::process::exit(1);
         }
         return;
     }
-    let uninstall_only = args.iter().any(|a| a == "--uninstall");
 
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+
+        let mut gp_token = 0usize;
+        let gp_in = GdiplusStartupInput {
+            GdiplusVersion: 1,
+            DebugEventCallback: 0,
+            SuppressBackgroundThread: 0,
+            SuppressExternalCodecs: 0,
+        };
+        GdiplusStartup(&mut gp_token, &gp_in, null_mut());
+
+        let mut art: *mut GpBitmap = null_mut();
+        if let Some(stream) = SHCreateMemStream(Some(IMG_MIST)) {
+            let raw_stream: *mut std::ffi::c_void = std::mem::transmute_copy(&stream);
+            let _ = GdipCreateBitmapFromStream(raw_stream as _, &mut art);
+        }
+
         let inst = GetModuleHandleW(null());
-        let cls = w!("VesperSetupWindow");
-        let bg = CreateSolidBrush(0x00100c0b);
+        let cls = w!("VesperCefSetupWindow");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wnd_proc),
             hInstance: inst,
             lpszClassName: cls,
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-            hbrBackground: bg,
             hIcon: LoadIconW(inst, 1 as _),
             ..std::mem::zeroed()
         };
         RegisterClassW(&wc);
+
         let dpi = GetDpiForSystem().max(96) as i32;
-        let w = 780 * dpi / 96;
-        let h = 504 * dpi / 96;
+        let w = sc(780, dpi);
+        let h = sc(496, dpi);
         let sx = GetSystemMetrics(SM_CXSCREEN);
         let sy = GetSystemMetrics(SM_CYSCREEN);
         let title = wide(&format!("VESPER — Setup {VERSION}"));
@@ -716,46 +1299,54 @@ fn main() {
             return;
         }
         DwmSetWindowAttribute(hwnd, 20, &1u32 as *const _ as _, 4);
+        DwmSetWindowAttribute(hwnd, 33, &2u32 as *const _ as _, 4);
         MAIN_HWND.store(hwnd as isize, Ordering::Release);
-        ShowWindow(hwnd, SW_SHOW);
 
-        let wv_dir = env::temp_dir().join(format!("VesperSetupWV-{}", std::process::id()));
-        let _ = fs::create_dir_all(&wv_dir);
-        let wv_w = wide(&wv_dir.to_string_lossy());
-        let options = CoreWebView2EnvironmentOptions::default();
-        options.set_language("en-US".into());
-        let opts: ICoreWebView2EnvironmentOptions = options.into();
-        let _ = CreateCoreWebView2EnvironmentWithOptions(
-            PCWSTR::null(),
-            PCWSTR(wv_w.as_ptr()),
-            &opts,
-            &CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(|hr, env| {
-                send(Event::Env(if hr.is_ok() { env } else { None }));
-                Ok(())
-            })),
-        );
-
-        let mut app = SetupApp {
-            hwnd,
-            wv_dir: wv_dir.clone(),
-            ctrl: None,
-            core: None,
-            uninstall_only,
-            busy: false,
+        let dir = default_dir();
+        let installed = dir.join("VesperCEF.exe").is_file();
+        let start = if installed {
+            start_menu_lnk().is_some_and(|p| p.exists())
+        } else {
+            true
         };
+        let desktop = if installed {
+            desktop_lnk().is_some_and(|p| p.exists())
+        } else {
+            true
+        };
+        let autostart = reg_query_exists(REG_RUN, "Vesper");
+
+        UI.with(|c| {
+            *c.borrow_mut() = Some(UiState {
+                hwnd,
+                dpi,
+                screen: Screen::Form,
+                dir,
+                installed,
+                start,
+                desktop,
+                autostart,
+                prog_title: String::new(),
+                prog_step: String::new(),
+                prog_pct: 0,
+                hover: 0,
+                hits: Vec::new(),
+                art,
+                busy: false,
+            });
+        });
+
+        ShowWindow(hwnd, SW_SHOW);
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            if msg.message == WM_APP + 1 {
-                app.drain();
-            } else {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-            app.drain();
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
-        app.core = None;
-        app.ctrl = None;
+
+        if !art.is_null() {
+            GdipDisposeImage(art as _);
+        }
+        GdiplusShutdown(gp_token);
         CoUninitialize();
-        let _ = fs::remove_dir_all(&app.wv_dir);
     }
 }

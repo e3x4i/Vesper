@@ -1,65 +1,61 @@
-use super::*;
+use crate::{send, Event};
+use std::{
+    path::PathBuf,
+    ptr::{null, null_mut},
+};
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
-use windows_sys::Win32::{
-    Graphics::{Dwm::*, Gdi::*},
-    UI::{Controls::MARGINS, HiDpi::*},
+use windows_sys::{
+    w,
+    Win32::{
+        Foundation::*,
+        Graphics::{Dwm::*, Gdi::*},
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{
+            Controls::MARGINS,
+            Controls::Dialogs::{
+                GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR,
+                OPENFILENAMEW,
+            },
+            HiDpi::*,
+            WindowsAndMessaging::*,
+        },
+    },
 };
+
 const WM_TRAY: u32 = WM_APP + 10;
-const WM_WAKE_TRAY: u32 = WM_APP + 11;
+pub const WM_WAKE_TRAY: u32 = WM_APP + 11;
 const TRAY_ID: u32 = 1;
+
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
-pub unsafe fn key(v: u32) -> Option<&'static str> {
-    let c = GetKeyState(VK_CONTROL as i32) < 0;
-    let s = GetKeyState(VK_SHIFT as i32) < 0;
-    let a = GetKeyState(VK_MENU as i32) < 0;
-    if c && !a {
-        return Some(match v {
-            84 if s => "reopen",
-            84 => "add",
-            87 | 115 => "close",
-            69 | 75 | 76 => "address",
-            188 => "settings",
-            82 if s => "hard",
-            116 => "hard",
-            82 => "reload",
-            72 => "history",
-            68 => "bookmark",
-            74 => "downloads",
-            79 if s => "favorites",
-            9 if s => "prev",
-            9 | 34 => "next",
-            33 => "prev",
-            187 | 107 => "in",
-            189 | 109 => "out",
-            48 | 96 => "reset",
-            49..=57 => ["1", "2", "3", "4", "5", "6", "7", "8", "9"][(v - 49) as usize],
-            _ => return None,
-        });
-    }
-    if a && !c {
-        return Some(match v {
-            37 => "back",
-            39 => "forward",
-            36 => "home",
-            68 => "address",
-            115 => "exit",
-            _ => return None,
-        });
-    }
-    match v {
-        116 => Some("reload"),
-        117 => Some("address"),
-        122 => Some("full"),
-        _ => None,
-    }
-}
+
 pub unsafe fn dpi(h: HWND) -> i32 {
     GetDpiForWindow(h).max(96) as i32
 }
+
+pub unsafe fn pick_image(owner: HWND) -> Option<PathBuf> {
+    let mut buf = [0u16; 4096];
+    let filter: Vec<u16> = "Images (*.png;*.jpg;*.jpeg;*.gif)\0*.png;*.jpg;*.jpeg;*.gif\0\0"
+        .encode_utf16()
+        .collect();
+    let mut ofn: OPENFILENAMEW = std::mem::zeroed();
+    ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = filter.as_ptr();
+    ofn.lpstrFile = buf.as_mut_ptr();
+    ofn.nMaxFile = buf.len() as u32;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+    if GetOpenFileNameW(&mut ofn) != 0 {
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(PathBuf::from(String::from_utf16_lossy(&buf[..len])))
+    } else {
+        None
+    }
+}
+
 unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
         WM_NCCALCSIZE if w != 0 => {
@@ -118,21 +114,20 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 r.bottom - r.top,
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
-            send(Event::Layout)
+            send(Event::Layout);
         }
         WM_SIZE => send(Event::Layout),
-        WM_MOVE => send(Event::Moved),
         WM_TIMER => send(Event::Timer(w)),
         WM_CLOSE => {
             send(Event::CloseRequest);
             return 0;
         }
-        WM_DESTROY => {
-            PostQuitMessage(0);
+        x if x == WM_APP + 1 => {
+            crate::drain_events();
             return 0;
         }
         x if x == WM_APP + 3 => send(Event::Notice(
-            "Profile could not be saved. Check free disk space.",
+            "Profile could not be saved. Check free disk space.".into(),
         )),
         x if x == WM_WAKE_TRAY => {
             send(Event::TrayOpen);
@@ -164,40 +159,41 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                     if cmd == 1 {
                         send(Event::TrayOpen);
                     } else if cmd == 2 {
-                        send(Event::Exit);
+                        send(Event::Quit);
                     }
                 }
             }
             return 0;
         }
-        _ => (),
+        _ => {}
     }
     DefWindowProcW(h, m, w, l)
 }
+
 pub struct Window {
     pub h: HWND,
-    pub host: HWND,
     pub full: bool,
     tray: bool,
     before: WINDOWPLACEMENT,
 }
+
 impl Window {
     pub unsafe fn new() -> Self {
-        let inst = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(null());
-        let name = w!("VesperRust042Window");
+        let inst = GetModuleHandleW(null());
+        let name = w!("VesperCef050Window");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(proc),
             hInstance: inst,
             lpszClassName: name,
             hIcon: LoadIconW(inst, 1 as _),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-            hbrBackground: GetStockObject(BLACK_BRUSH) as _,
+            hbrBackground: CreateSolidBrush(0x00241F1D),
             ..Default::default()
         };
         RegisterClassW(&wc);
         let mut r = RECT::default();
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r as *mut _ as _, 0);
-        let scale = GetDpiForSystem() as i32;
+        let scale = GetDpiForSystem().max(96) as i32;
         let x = r.right - r.left;
         let y = r.bottom - r.top;
         let w = (1340 * scale / 96).min(x * 94 / 100);
@@ -205,7 +201,7 @@ impl Window {
         let h = CreateWindowExW(
             0,
             name,
-            w!("Vesper Rust"),
+            w!("Vesper"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             r.left + (x - w) / 2,
             r.top + (y - height) / 2,
@@ -235,34 +231,20 @@ impl Window {
             0,
             SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
         );
-        let host = CreateWindowExW(
-            0,
-            w!("STATIC"),
-            null(),
-            WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-            0,
-            0,
-            1,
-            1,
-            h,
-            null_mut(),
-            inst,
-            null(),
-        );
         SetTimer(h, 1, 15000, None);
         Self {
             h,
-            host,
             full: false,
             tray: false,
             before: WINDOWPLACEMENT::default(),
         }
     }
+
     pub unsafe fn tray_add(&mut self) {
         if self.tray {
             return;
         }
-        let inst = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(null());
+        let inst = GetModuleHandleW(null());
         let icon = LoadIconW(inst, 1 as _);
         let mut tip = [0u16; 128];
         for (i, ch) in "VESPER".encode_utf16().enumerate() {
@@ -282,6 +264,7 @@ impl Window {
             self.tray = true;
         }
     }
+
     pub unsafe fn tray_remove(&mut self) {
         if !self.tray {
             return;
@@ -295,6 +278,7 @@ impl Window {
         let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
         self.tray = false;
     }
+
     pub unsafe fn maximize(&self) {
         if !self.full {
             ShowWindow(
@@ -307,6 +291,7 @@ impl Window {
             );
         }
     }
+
     pub unsafe fn fullscreen(&mut self, on: bool) {
         if self.full == on {
             return;
@@ -351,47 +336,6 @@ impl Window {
                 0,
                 SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOSIZE | SWP_NOMOVE,
             );
-        }
-    }
-    pub unsafe fn layout(&self, shell: Option<&Shell>, page: Option<&View>, show: bool) {
-        let mut r = RECT::default();
-        GetClientRect(self.h, &mut r);
-        let active = IsWindowVisible(self.h) != 0 && IsIconic(self.h) == 0;
-        let d = dpi(self.h);
-        let top = if self.full { 0 } else { (80 * d + 48) / 96 };
-        let w = r.right.max(1);
-        let h = r.bottom.max(1);
-        if let Some(sh) = shell {
-            let _ = sh.c.SetBounds(windows::Win32::Foundation::RECT {
-                left: 0,
-                top: 0,
-                right: w,
-                bottom: h,
-            });
-            let _ = sh.c.SetIsVisible(active && (!self.full || !show));
-        }
-        SetWindowPos(
-            self.host,
-            HWND_TOP,
-            0,
-            top,
-            w,
-            (h - top).max(1),
-            SWP_NOACTIVATE
-                | if show && active {
-                    SWP_SHOWWINDOW
-                } else {
-                    SWP_HIDEWINDOW
-                },
-        );
-        if let Some(v) = page {
-            let _ = v.controller.SetBounds(windows::Win32::Foundation::RECT {
-                left: 0,
-                top: 0,
-                right: w,
-                bottom: (h - top).max(1),
-            });
-            let _ = v.controller.SetIsVisible(show && active);
         }
     }
 }

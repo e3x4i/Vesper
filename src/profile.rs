@@ -1,20 +1,28 @@
-use super::*;
+use crate::{cef, saver, security};
 use serde::{Deserialize, Serialize};
-use std::{fs, sync::mpsc, thread};
+use std::{fs, path::PathBuf, sync::mpsc, thread};
+use windows_sys::Win32::{
+    Foundation::HWND,
+    UI::WindowsAndMessaging::{PostMessageW, WM_APP},
+};
+
 #[derive(Clone, Serialize, Deserialize, Default)]
 pub struct Link {
-    #[serde(default)] pub pinned:bool,
+    #[serde(default)]
+    pub pinned: bool,
     pub title: String,
     pub url: String,
 }
 impl Link {
     pub fn new(title: &str, url: &str) -> Self {
         Self {
-            title: title.into(),pinned:false,
+            title: title.into(),
+            pinned: false,
             url: url.into(),
         }
     }
 }
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
@@ -32,22 +40,22 @@ pub struct Options {
     pub restore: bool,
     pub preload: bool,
     pub sleep: u32,
-    pub saver:saver::Mode,
-    pub exceptions:Vec<String>,
-    pub rings:bool,
-    pub tray:bool,
-    pub encrypt_profile:bool,
-    pub memory_history:bool,
-    pub hello_lock:bool,
-    pub https_only:bool,
-    pub adblock:bool,
-    pub trackers:bool,
-    pub tracking_level:u8,
-    pub safe_downloads:bool,
-    pub block_camera:bool,
-    pub block_mic:bool,
-    pub block_geo:bool,
-    pub block_notify:bool,
+    pub saver: saver::Mode,
+    pub exceptions: Vec<String>,
+    pub rings: bool,
+    pub tray: bool,
+    pub encrypt_profile: bool,
+    pub memory_history: bool,
+    pub hello_lock: bool,
+    pub https_only: bool,
+    pub adblock: bool,
+    pub trackers: bool,
+    pub tracking_level: u8,
+    pub safe_downloads: bool,
+    pub block_camera: bool,
+    pub block_mic: bool,
+    pub block_geo: bool,
+    pub block_notify: bool,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -65,46 +73,66 @@ impl Default for Options {
             transitions: true,
             restore: true,
             preload: true,
-            sleep: 5,saver:saver::Mode::Balanced,exceptions:vec![],rings:true,tray:true,
-            encrypt_profile:true,memory_history:false,hello_lock:false,
-            https_only:true,adblock:true,trackers:true,tracking_level:1,
-            safe_downloads:true,block_camera:false,block_mic:false,block_geo:false,block_notify:false,
+            sleep: 5,
+            saver: saver::Mode::Balanced,
+            exceptions: vec![],
+            rings: true,
+            tray: true,
+            encrypt_profile: true,
+            memory_history: false,
+            hello_lock: false,
+            https_only: true,
+            adblock: true,
+            trackers: true,
+            tracking_level: 1,
+            safe_downloads: true,
+            block_camera: false,
+            block_mic: false,
+            block_geo: false,
+            block_notify: false,
         }
     }
 }
 impl Options {
     pub fn sanitize(&mut self) {
-        self.exceptions=self.exceptions.iter().filter_map(|s|saver::host(s)).take(100).collect();
-        self.exceptions.sort();self.exceptions.dedup();
+        self.exceptions = self
+            .exceptions
+            .iter()
+            .filter_map(|s| saver::host(s))
+            .take(100)
+            .collect();
+        self.exceptions.sort();
+        self.exceptions.dedup();
         if self.theme > 2 {
-            self.theme = 0
+            self.theme = 0;
         }
         if self.icon_pack > 2 {
-            self.icon_pack = 1
+            self.icon_pack = 1;
         }
         if self.engine > 2 {
-            self.engine = 0
+            self.engine = 0;
         }
         if self.tracking_level > 2 {
-            self.tracking_level = 1
+            self.tracking_level = 1;
         }
         if !matches!(self.sleep, 0 | 1 | 5 | 15) {
-            self.sleep = 5
+            self.sleep = 5;
         }
         if !matches!(self.custom.as_str(), "jpg" | "jpeg" | "png" | "gif") {
             self.custom.clear();
         }
         if self.wallpaper > 2 || self.wallpaper == 2 && self.custom.is_empty() {
-            self.wallpaper = 0
+            self.wallpaper = 0;
         }
         if self.accent.len() != 7
             || !self.accent.starts_with('#')
             || !self.accent[1..].bytes().all(|b| b.is_ascii_hexdigit())
         {
-            self.accent = "#C0CCDE".into()
+            self.accent = "#C0CCDE".into();
         }
     }
 }
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
@@ -142,10 +170,7 @@ impl Profile {
         }
         let raw = fs::read(&path)?;
         let data = if raw.starts_with(b"VSP1") {
-            match security::unprotect_bytes(&raw) {
-                Some(plain) => plain,
-                None => Vec::new(),
-            }
+            security::unprotect_bytes(&raw).unwrap_or_default()
         } else {
             raw
         };
@@ -154,7 +179,7 @@ impl Profile {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs();
-            fs::copy(path, root.join(format!("profile-{ts}.bad")))?;
+            let _ = fs::copy(path, root.join(format!("profile-{ts}.bad")));
             return Ok(Self::default());
         };
         p.prefs.sanitize();
@@ -165,13 +190,13 @@ impl Profile {
             p.prefs.custom.clear();
             p.prefs.sanitize();
         }
-        p.tabs.retain(|l| l.url.is_empty() || web::is_site(&l.url));
+        p.tabs.retain(|l| l.url.is_empty() || cef::is_site(&l.url));
         p.tabs.truncate(80);
         if !p.prefs.restore {
-            p.tabs.clear()
+            p.tabs.clear();
         }
         for list in [&mut p.history, &mut p.favorites, &mut p.shortcuts] {
-            list.retain(|l| web::is_site(&l.url));
+            list.retain(|l| cef::is_site(&l.url));
         }
         if p.prefs.memory_history {
             p.history.clear();
@@ -198,6 +223,7 @@ impl Profile {
         fs::rename(file, root.join("profile.json"))
     }
 }
+
 pub struct Writer {
     tx: mpsc::Sender<Profile>,
     job: thread::JoinHandle<bool>,
@@ -210,7 +236,7 @@ impl Writer {
             let mut ok = true;
             while let Ok(mut p) = rx.recv() {
                 while let Ok(next) = rx.try_recv() {
-                    p = next
+                    p = next;
                 }
                 let saved = p.save(&dir).is_ok();
                 if !saved && ok {
