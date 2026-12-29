@@ -1,60 +1,43 @@
-param([switch]$Check, [switch]$RestoreOnly, [switch]$Stage)
-$ErrorActionPreference = 'Stop'
+param([switch]$Stage,[switch]$Check,[switch]$Bench,[switch]$StaticOnly,[switch]$Setup)
+$ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
-$version = '1.0.4258.31'
-$hash = '56F7F4B8BF9AEE4B8EFEFBBDD4F67D5F74EBD1B100ED0806DA71BF76AF481AA9'
-$outDir = if ($Stage) { '.stage' } else { 'dist' }
-New-Item -ItemType Directory -Force -Path .build,$outDir | Out-Null
-if (!(Test-Path .build\sdk.zip) -or (Get-FileHash .build\sdk.zip).Hash -ne $hash) {
-    Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$version/microsoft.web.webview2.$version.nupkg" -OutFile .build\sdk.zip -UseBasicParsing
+$portable="$PWD\..\Vesper-Rust\.build\rustup\toolchains\stable-x86_64-pc-windows-msvc\bin"
+if(Test-Path "$portable\cargo.exe"){$env:PATH="$portable;$env:PATH"}
+$env:CARGO_HOME="$PWD\.build\cargo"
+$env:CARGO_BUILD_JOBS='1'
+$target=if($Stage -or $Check -or $Bench){'.stage'}else{'dist'}
+New-Item -ItemType Directory -Force -Path "$target\images",.build | Out-Null
+function Build-VesperRust([string]$name,[string[]]$features,[string]$bin='vesper-rust'){
+    cargo build --release --locked --bin $bin @features
+    if($LASTEXITCODE){throw "Rust build failed ($bin)"}
+    Copy-Item "target\release\$bin.exe" "$target\$name.exe" -Force
 }
-if ((Get-FileHash .build\sdk.zip).Hash -ne $hash) { throw 'WebView2 package checksum mismatch' }
-function Test-VesperSdkCache {
-    if (!(Test-Path ".build\$version.ready")) { return $false }
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $archive=[System.IO.Compression.ZipFile]::OpenRead((Resolve-Path .build\sdk.zip).Path)
-    try {
-        foreach ($name in @('lib/net462/Microsoft.Web.WebView2.Core.dll',
-                            'lib/net462/Microsoft.Web.WebView2.Wpf.dll',
-                            'runtimes/win-x64/native/WebView2Loader.dll','LICENSE.txt','NOTICE.txt')) {
-            $path=Join-Path .build\sdk $name
-            if (!(Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
-            $stream=$archive.GetEntry($name).Open()
-            try { $expected=(Get-FileHash -Algorithm SHA256 -InputStream $stream).Hash }
-            finally { $stream.Dispose() }
-            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $expected) { return $false }
-        }
-        return $true
-    } finally { $archive.Dispose() }
+Build-VesperRust VesperRust @()
+Copy-Item assets\*.png -Destination "$target\images" -Force
+Copy-Item assets\WebView2*.txt -Destination $target -Force
+if($Setup -or $Check -or (!$Stage -and !$Bench)){
+    Build-VesperRust 'Vesper-Setup-0.4.4' @('--features','setup') 'vesper-setup'
 }
-if (!(Test-VesperSdkCache)) {
-    Expand-Archive .build\sdk.zip .build\sdk -Force
-    Set-Content ".build\$version.ready" $hash
+if($Check -or $Bench){Build-VesperRust MeasureRust @('--features','bench')}
+if($Check){
+    node --check ui\view.js
+    if($LASTEXITCODE){throw 'Invalid UI script'}
+    node --check ui\eligible.js
+    if($LASTEXITCODE){throw 'Invalid eligible script'}
+    cargo test --locked --release
+    if($LASTEXITCODE){throw 'Unit tests failed'}
+    $tmpDir=Join-Path ([IO.Path]::GetTempPath()) "vesper-setup-test-$PID"
+    try{
+        $p=Start-Process -FilePath "$target\Vesper-Setup-0.4.4.exe" -ArgumentList @('--test-install',$tmpDir) -Wait -PassThru
+        if($p.ExitCode -ne 0 -or !(Test-Path "$tmpDir\VesperRust.exe") -or !(Test-Path "$tmpDir\images\mist.png")){throw "Installer test-install failed (exit=$($p.ExitCode))"}
+        $p=Start-Process -FilePath "$target\Vesper-Setup-0.4.4.exe" -ArgumentList @('--test-uninstall',$tmpDir) -Wait -PassThru
+        if($p.ExitCode -ne 0 -or (Test-Path "$tmpDir\VesperRust.exe")){throw "Installer test-uninstall failed (exit=$($p.ExitCode))"}
+    } finally {
+        if(Test-Path $tmpDir){Remove-Item $tmpDir -Recurse -Force -ErrorAction SilentlyContinue}
+    }
+    'Release build, installer, script syntax and Rust unit tests OK' | Set-Content .build\checks.txt
+    if(!$StaticOnly){& .\tests\memory.ps1 -Runs smoke}
+    Get-Content .build\checks.txt
 }
-if ($RestoreOnly) { return }
-$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-$csc = & $vswhere -latest -products '*' -find 'MSBuild\**\Bin\Roslyn\csc.exe' | Select-Object -First 1
-if (!$csc) { throw 'Install Visual Studio Build Tools with Roslyn C# compiler' }
-$fx = "$env:windir\Microsoft.NET\Framework64\v4.0.30319"
-$refs = @('mscorlib','System','System.Core','System.Xml','System.Runtime.Serialization','System.Drawing','System.Xaml','WPF\WindowsBase','WPF\PresentationCore','WPF\PresentationFramework') | ForEach-Object { "/r:$fx\$_.dll" }
-foreach ($name in 'Core','Wpf') {
-    $file="Microsoft.Web.WebView2.$name.dll"
-    Copy-Item ".build\sdk\lib\net462\$file" $outDir -Force
-    $refs += "/r:$outDir\$file"
-}
-Copy-Item .build\sdk\runtimes\win-x64\native\WebView2Loader.dll $outDir -Force
-foreach ($name in 'LICENSE','NOTICE') { Copy-Item ".build\sdk\$name.txt" "$outDir\WebView2-$name.txt" -Force }
-$flags=@('/nologo','/noconfig','/nostdlib','/langversion:latest','/platform:x64','/target:winexe','/optimize+','/codepage:65001','/win32icon:assets\Vesper.ico','/resource:assets\night.png,night.png','/resource:assets\mist.png,mist.png','/resource:src\Shell.xaml,Shell.xaml','/resource:assets\Vesper.ico,Vesper.ico')
-& $csc @flags @refs "/out:$outDir\Vesper.exe" src\*.cs
-if ($LASTEXITCODE) {throw 'Build failed'}
-if ($Check) {
-    & $csc @flags @refs /define:CHECK "/out:$outDir\Verify.exe" src\*.cs tests\Verify.cs
-    if ($LASTEXITCODE) {throw 'Test build failed'}
-    $proc=Start-Process -FilePath "$PSScriptRoot\$outDir\Verify.exe" -WindowStyle Hidden -PassThru
-    if (!$proc.WaitForExit(65000)) { $proc.Kill(); throw 'Timeout' }
-    Get-Content -LiteralPath .build\checks.txt
-    if ($proc.ExitCode) { throw 'Tests failed' }
-    Remove-Item -LiteralPath "$outDir\Verify.exe"
-}
-Get-Item "$outDir\Vesper.exe" | Select-Object FullName, Length
+
 

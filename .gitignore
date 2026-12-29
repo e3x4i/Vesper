@@ -1,24 +1,5 @@
-# Збірки та проміжні файли (у всіх підпроєктах)
-.build/
-.stage/
-bin/
-!**/src/bin/
-obj/
-target/
-dist/
-dist-*/
-
-# Релізні архіви та відео (зберігаються окремо, не в git)
+/.build/
+/.stage/
+/target/
+/dist/
 *.zip
-*.mp4
-
-# IDE
-.vs/
-.vscode/
-*.user
-
-# Профілі та дані WebView2/CEF — ніколи не комітити
-*.WebView2/
-EBWebView/
-**/UserData/
-*.log

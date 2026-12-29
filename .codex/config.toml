@@ -1,4 +1,0 @@
-[agents]
-enabled = true
-# Ліміт додаткових потоків. Для звичайних завдань AGENTS.md задає 1–2.
-max_concurrent_threads_per_session = 3
