@@ -65,7 +65,16 @@ extern "system" {
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const IMG_MIST: &[u8] = include_bytes!("../../assets/mist.png");
 const REG_RUN: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-const REG_UNINSTALL: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\VesperCEF";
+const REG_UNINSTALL: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Vesper";
+const REG_UNINSTALL_LEGACY_CEF: &str =
+    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\VesperCEF";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InstallMode {
+    Install,
+    Update,
+    Repair,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
@@ -126,11 +135,60 @@ fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
     }
 }
 
+fn reg_query_sz(key: &str, value: &str) -> Option<String> {
+    let out = Command::new("reg.exe")
+        .args(["query", key, "/v", value])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        if let Some(pos) = line.find("REG_SZ") {
+            let val = line[pos + 6..].trim();
+            if !val.is_empty() {
+                return Some(val.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn dir_has_vesper(dir: &Path) -> bool {
+    dir.join("VesperCEF.exe").is_file()
+        || dir.join("VesperRust.exe").is_file()
+        || dir.join("Vesper.exe").is_file()
+}
+
+fn detect_mode(dir: &Path) -> InstallMode {
+    if !dir_has_vesper(dir) {
+        return InstallMode::Install;
+    }
+    if dir.join("VesperCEF.exe").is_file() {
+        if let Some(ver) = reg_query_sz(REG_UNINSTALL, "DisplayVersion")
+            .or_else(|| reg_query_sz(REG_UNINSTALL_LEGACY_CEF, "DisplayVersion"))
+        {
+            if ver.trim() == VERSION {
+                return InstallMode::Repair;
+            }
+        }
+    }
+    InstallMode::Update
+}
+
 fn default_dir() -> PathBuf {
+    if let Some(loc) = reg_query_sz(REG_UNINSTALL, "InstallLocation") {
+        let p = PathBuf::from(&loc);
+        if dir_has_vesper(&p) {
+            return p;
+        }
+    }
     let base = env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\Users\Public"));
-    base.join("Programs").join("VesperCEF")
+    base.join("Programs").join("Vesper")
 }
 
 fn start_menu_lnk() -> Option<PathBuf> {
@@ -327,6 +385,7 @@ fn do_uninstall(dir: PathBuf, touch_system: bool, report: impl Fn(&str, u8)) -> 
         }
         reg_del_val(REG_RUN, "Vesper");
         reg_del_key(REG_UNINSTALL);
+        reg_del_key(REG_UNINSTALL_LEGACY_CEF);
     }
     report("Removing files…", 75);
     let self_canon = env::current_exe().ok().and_then(|p| p.canonicalize().ok());
@@ -366,14 +425,15 @@ struct UiState {
     hwnd: HWND,
     dpi: i32,
     screen: Screen,
+    mode: InstallMode,
     dir: PathBuf,
-    installed: bool,
     start: bool,
     desktop: bool,
     autostart: bool,
     prog_title: String,
     prog_step: String,
     prog_pct: u8,
+    done_sub: String,
     hover: u32,
     hits: Vec<HitRect>,
     art: *mut GpBitmap,
@@ -431,7 +491,7 @@ unsafe fn draw_text(dc: HDC, font: HFONT, color: u32, text: &str, mut r: RECT, f
     SetTextColor(dc, color);
     SetBkMode(dc, TRANSPARENT as i32);
     let w = wide(text);
-    DrawTextW(dc, w.as_ptr(), (w.len() - 1) as i32, &mut r, flags);
+    DrawTextW(dc, w.as_ptr(), (w.len() - 1) as i32, &mut r, flags | DT_NOPREFIX);
     SelectObject(dc, old);
 }
 
@@ -465,8 +525,11 @@ unsafe fn paint(st: &mut UiState) {
     DeleteObject(bg as _);
 
     let art_w = sc(288, d);
-    // Left art column via GDI+
+    // Left art column via GDI+ (clip MUST be set on DC before GdipCreateFromHDC
+    // and cleared AFTER GdipDeleteGraphics — mixing GDI calls while GpGraphics is live breaks clipping!)
     if !st.art.is_null() {
+        let clip = CreateRectRgn(0, 0, art_w, h);
+        SelectClipRgn(mem, clip);
         let mut g: *mut GpGraphics = null_mut();
         if GdipCreateFromHDC(mem, &mut g) == 0 && !g.is_null() {
             let mut iw = 0u32;
@@ -479,45 +542,100 @@ unsafe fn paint(st: &mut UiState) {
             let dh = (ih as f32 * scale) as i32;
             let ox = -((dw - art_w) * 28 / 100);
             let oy = -((dh - h) * 14 / 100);
-            let clip = CreateRectRgn(0, 0, art_w, h);
-            SelectClipRgn(mem, clip);
             GdipDrawImageRectI(g, st.art as _, ox, oy, dw, dh);
-            SelectClipRgn(mem, null_mut());
-            DeleteObject(clip as _);
             GdipDeleteGraphics(g);
         }
+        SelectClipRgn(mem, null_mut());
+        DeleteObject(clip as _);
     }
-    // Bottom dark gradient band on art + VESPER brand
-    let grad_h = sc(120, d);
-    let band = RECT {
-        left: 0,
-        top: h - grad_h,
-        right: art_w,
-        bottom: h,
-    };
-    let dark_br = CreateSolidBrush(0x000C0908);
-    // Simple subtle bottom scrim for legibility
-    let scrim = RECT {
-        left: 0,
-        top: h - sc(74, d),
-        right: art_w,
-        bottom: h,
-    };
-    FillRect(mem, &scrim, dark_br);
-    DeleteObject(dark_br as _);
-    let _ = band;
 
-    let f_brand = make_font(d, 26, 700);
+    // Smooth vertical dark gradient scrim over bottom of left art column
+    {
+        let grad_h = sc(128, d).max(1);
+        let mut bmi: BITMAPINFO = std::mem::zeroed();
+        bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bmi.bmiHeader.biWidth = 1;
+        bmi.bmiHeader.biHeight = -grad_h; // top-down
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        let mut bits: *mut std::ffi::c_void = null_mut();
+        let gdc = CreateCompatibleDC(mem);
+        let gbmp = CreateDIBSection(gdc, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if !gbmp.is_null() && !bits.is_null() {
+            let old_g = SelectObject(gdc, gbmp as _);
+            let px_slice = std::slice::from_raw_parts_mut(bits as *mut u32, grad_h as usize);
+            for y in 0..grad_h as usize {
+                let t = y as f32 / (grad_h as f32 - 1.0).max(1.0);
+                let a = (t * t * 215.0) as u32; // quadratic ease to ~84% dark
+                let r = (10 * a / 255) & 0xFF;
+                let g_c = (11 * a / 255) & 0xFF;
+                let b = (16 * a / 255) & 0xFF;
+                px_slice[y] = (a << 24) | (r << 16) | (g_c << 8) | b;
+            }
+            let bf = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            GdiAlphaBlend(mem, 0, h - grad_h, art_w, grad_h, gdc, 0, 0, 1, grad_h, bf);
+            SelectObject(gdc, old_g);
+            DeleteObject(gbmp as _);
+        }
+        DeleteDC(gdc);
+    }
+
+    // Crisp right panel background fill (guarantees zero bleed from left art)
+    let panel_br = CreateSolidBrush(c_panel);
+    FillRect(
+        mem,
+        &RECT {
+            left: art_w,
+            top: 0,
+            right: w,
+            bottom: h,
+        },
+        panel_br,
+    );
+    DeleteObject(panel_br as _);
+
+    // Vector Vesper V logo + spaced VESPER wordmark over bottom gradient (matching 0.4.4)
+    {
+        let lx = sc(22, d) as f32;
+        let ly = (h - sc(50, d)) as f32;
+        let sx = sc(30, d) as f32 / 234.0;
+        let sy = sc(23, d) as f32 / 175.0;
+        let pt = |vx: f32, vy: f32| POINT {
+            x: (lx + (vx - 12.0) * sx).round() as i32,
+            y: (ly + (vy - 43.0) * sy).round() as i32,
+        };
+        let wbr = CreateSolidBrush(c_white);
+        let wpen = CreatePen(PS_NULL, 0, 0);
+        let ob = SelectObject(mem, wbr as _);
+        let op = SelectObject(mem, wpen as _);
+        let left_wing = [pt(12.0, 43.0), pt(66.0, 43.0), pt(132.0, 169.0), pt(106.0, 218.0)];
+        let right_wing = [pt(116.0, 218.0), pt(202.0, 43.0), pt(246.0, 43.0), pt(157.0, 218.0)];
+        let mid_tri = [pt(90.0, 43.0), pt(165.0, 43.0), pt(131.0, 109.0)];
+        Polygon(mem, left_wing.as_ptr(), left_wing.len() as i32);
+        Polygon(mem, right_wing.as_ptr(), right_wing.len() as i32);
+        Polygon(mem, mid_tri.as_ptr(), mid_tri.len() as i32);
+        SelectObject(mem, ob);
+        SelectObject(mem, op);
+        DeleteObject(wbr as _);
+        DeleteObject(wpen as _);
+    }
+    let f_brand = make_font(d, 24, 700);
     draw_text(
         mem,
         f_brand,
         c_white,
-        "V  VESPER",
+        "V E S P E R",
         RECT {
-            left: sc(22, d),
+            left: sc(60, d),
             top: h - sc(54, d),
-            right: art_w - sc(16, d),
-            bottom: h - sc(16, d),
+            right: art_w - sc(12, d),
+            bottom: h - sc(18, d),
         },
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
@@ -567,7 +685,7 @@ unsafe fn paint(st: &mut UiState) {
         mem,
         f_meta,
         c_muted,
-        &format!("Windows x64 / {VERSION} (Native CEF)"),
+        &format!("Windows x64 / {VERSION}"),
         RECT {
             left: px + sc(66, d),
             top: sc(26, d),
@@ -581,18 +699,23 @@ unsafe fn paint(st: &mut UiState) {
 
     match st.screen {
         Screen::Form => {
-            let (title, sub, primary_lbl) = if st.installed {
-                (
+            let is_installed = st.mode != InstallMode::Install;
+            let (title, sub, primary_lbl) = match st.mode {
+                InstallMode::Update => (
                     "Update VESPER?",
-                    "Native Chromium (CEF), Minimal top bar, Privacy & Security and Memory Saver. Tabs and settings are preserved.",
+                    "Minimal top bar, dropdown menu, selectable toolbar icons, bold home clock and Privacy & Security. Tabs, bookmarks and settings are preserved.",
                     format!("Update to {VERSION}"),
-                )
-            } else {
-                (
+                ),
+                InstallMode::Repair => (
+                    "VESPER is already installed",
+                    "Repair browser files or update shortcuts. Tabs, bookmarks and settings are preserved.",
+                    "Repair VESPER".into(),
+                ),
+                InstallMode::Install => (
                     "Install VESPER",
-                    "Choose folder and shortcuts. Standalone Chromium core — no Edge WebView2 required.",
+                    "Choose folder and shortcuts. The browser will be available in your Windows profile.",
                     "Install VESPER".into(),
-                )
+                ),
             };
             draw_text(
                 mem,
@@ -601,9 +724,9 @@ unsafe fn paint(st: &mut UiState) {
                 title,
                 RECT {
                     left: px,
-                    top: sc(56, d),
+                    top: sc(54, d),
                     right: pr,
-                    bottom: sc(92, d),
+                    bottom: sc(90, d),
                 },
                 DT_LEFT | DT_SINGLELINE,
             );
@@ -614,9 +737,9 @@ unsafe fn paint(st: &mut UiState) {
                 sub,
                 RECT {
                     left: px,
-                    top: sc(96, d),
+                    top: sc(94, d),
                     right: pr,
-                    bottom: sc(136, d),
+                    bottom: sc(146, d),
                 },
                 DT_LEFT | DT_WORDBREAK,
             );
@@ -627,19 +750,19 @@ unsafe fn paint(st: &mut UiState) {
                 "VESPER folder",
                 RECT {
                     left: px,
-                    top: sc(146, d),
+                    top: sc(154, d),
                     right: pr,
-                    bottom: sc(166, d),
+                    bottom: sc(174, d),
                 },
                 DT_LEFT | DT_SINGLELINE,
             );
-            let btn_w = if st.installed { 0 } else { sc(78, d) };
-            let gap = if st.installed { 0 } else { sc(8, d) };
+            let btn_w = sc(78, d);
+            let gap = sc(8, d);
             let path_r = RECT {
                 left: px,
-                top: sc(168, d),
+                top: sc(176, d),
                 right: pr - btn_w - gap,
-                bottom: sc(206, d),
+                bottom: sc(214, d),
             };
             fill_round(mem, path_r, sc(10, d), c_field, Some(c_line));
             draw_text(
@@ -655,33 +778,31 @@ unsafe fn paint(st: &mut UiState) {
                 },
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_PATH_ELLIPSIS,
             );
-            if !st.installed {
-                let br_r = RECT {
-                    left: pr - btn_w,
-                    top: sc(168, d),
-                    right: pr,
-                    bottom: sc(206, d),
-                };
-                fill_round(
-                    mem,
-                    br_r,
-                    sc(10, d),
-                    if st.hover == HIT_BROWSE { c_hover } else { c_field },
-                    Some(c_line),
-                );
-                draw_text(
-                    mem,
-                    f_chk,
-                    c_text,
-                    "Change",
-                    br_r,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                );
-                st.hits.push(HitRect {
-                    id: HIT_BROWSE,
-                    r: br_r,
-                });
-            }
+            let br_r = RECT {
+                left: pr - btn_w,
+                top: sc(176, d),
+                right: pr,
+                bottom: sc(214, d),
+            };
+            fill_round(
+                mem,
+                br_r,
+                sc(10, d),
+                if st.hover == HIT_BROWSE { c_hover } else { c_field },
+                Some(c_line),
+            );
+            draw_text(
+                mem,
+                f_chk,
+                c_text,
+                "Change",
+                br_r,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+            st.hits.push(HitRect {
+                id: HIT_BROWSE,
+                r: br_r,
+            });
 
             // 3 Checkboxes
             let checks = [
@@ -689,7 +810,7 @@ unsafe fn paint(st: &mut UiState) {
                 (HIT_CHK_DESK, st.desktop, "Create Desktop shortcut"),
                 (HIT_CHK_AUTO, st.autostart, "Launch on Windows startup"),
             ];
-            let mut cy = sc(226, d);
+            let mut cy = sc(232, d);
             for (cid, checked, label) in checks {
                 let row = RECT {
                     left: px,
@@ -706,7 +827,7 @@ unsafe fn paint(st: &mut UiState) {
                 fill_round(
                     mem,
                     box_r,
-                    sc(5, d),
+                    sc(6, d),
                     if checked { c_white } else { c_field },
                     Some(if checked { c_white } else { 0x00605048 }),
                 );
@@ -740,7 +861,7 @@ unsafe fn paint(st: &mut UiState) {
             }
 
             // Primary button
-            let p_top = if st.installed { h - sc(108, d) } else { h - sc(74, d) };
+            let p_top = if is_installed { h - sc(108, d) } else { h - sc(74, d) };
             let p_r = RECT {
                 left: px,
                 top: p_top,
@@ -767,7 +888,7 @@ unsafe fn paint(st: &mut UiState) {
                 r: p_r,
             });
 
-            if st.installed {
+            if is_installed {
                 let s_r = RECT {
                     left: px,
                     top: p_r.bottom + sc(10, d),
@@ -861,6 +982,28 @@ unsafe fn paint(st: &mut UiState) {
                 };
                 fill_round(mem, fill_r, sc(6, d), c_white, None);
             }
+            if st.prog_pct >= 100 {
+                let cx = px + pw / 2;
+                let cy = sc(258, d);
+                let rad = sc(22, d);
+                let circle_r = RECT {
+                    left: cx - rad,
+                    top: cy - rad,
+                    right: cx + rad,
+                    bottom: cy + rad,
+                };
+                fill_round(mem, circle_r, rad * 2, c_white, None);
+                let f_ok = make_font(d, 22, 700);
+                draw_text(
+                    mem,
+                    f_ok,
+                    c_ink,
+                    "✓",
+                    circle_r,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+                DeleteObject(f_ok as _);
+            }
         }
         Screen::DoneInstall => {
             draw_text(
@@ -880,7 +1023,7 @@ unsafe fn paint(st: &mut UiState) {
                 mem,
                 f_sub,
                 c_muted,
-                &format!("VESPER {VERSION} is installed. You can launch the browser now."),
+                &st.done_sub,
                 RECT {
                     left: px,
                     top: sc(96, d),
@@ -1087,7 +1230,7 @@ unsafe fn handle_click(id: u32) {
                 (Screen::Form, HIT_BROWSE) => {
                     if let Some(chosen) = pick_folder(st.hwnd) {
                         st.dir = PathBuf::from(chosen);
-                        st.installed = st.dir.join("VesperCEF.exe").is_file();
+                        st.mode = detect_mode(&st.dir);
                     }
                 }
                 (Screen::Form, HIT_CHK_START) => st.start = !st.start,
@@ -1096,11 +1239,22 @@ unsafe fn handle_click(id: u32) {
                 (Screen::Form, HIT_PRIMARY) if !st.busy => {
                     st.busy = true;
                     st.screen = Screen::Progress;
-                    st.prog_title = if st.installed {
-                        "Updating VESPER".into()
-                    } else {
-                        "Installing VESPER".into()
+                    let (pt, ds) = match st.mode {
+                        InstallMode::Update => (
+                            "Updating VESPER",
+                            format!("VESPER updated to {VERSION}. Your profile is preserved."),
+                        ),
+                        InstallMode::Repair => (
+                            "Repairing files",
+                            "VESPER files have been repaired. Your profile is preserved.".into(),
+                        ),
+                        InstallMode::Install => (
+                            "Installing VESPER",
+                            format!("VESPER {VERSION} is installed. You can launch the browser now."),
+                        ),
                     };
+                    st.prog_title = pt.into();
+                    st.done_sub = ds;
                     st.prog_step = "Preparing…".into();
                     st.prog_pct = 5;
                     let dir = st.dir.clone();
@@ -1108,7 +1262,7 @@ unsafe fn handle_click(id: u32) {
                     thread::spawn(move || {
                         let res = do_install(dir.clone(), start, desk, auto, true, |s, p| {
                             send_worker(WorkerEvent::Progress(s.into(), p));
-                            thread::sleep(Duration::from_millis(80));
+                            thread::sleep(Duration::from_millis(if p >= 100 { 420 } else { 80 }));
                         });
                         match res {
                             Ok(()) => send_worker(WorkerEvent::Done(
@@ -1120,11 +1274,11 @@ unsafe fn handle_click(id: u32) {
                         }
                     });
                 }
-                (Screen::Form, HIT_SECONDARY) if st.installed && !st.busy => {
+                (Screen::Form, HIT_SECONDARY) if st.mode != InstallMode::Install && !st.busy => {
                     let ans = MessageBoxW(
                         st.hwnd,
-                        w!("Remove VESPER and its shortcuts? Your profile, bookmarks, notes and settings will remain on this PC."),
-                        w!("Uninstall VESPER?"),
+                        w!("Uninstall VESPER and remove shortcuts? Bookmarks, history and settings will remain on this PC."),
+                        w!("VESPER — Uninstall"),
                         MB_YESNO | MB_ICONQUESTION,
                     );
                     if ans == IDYES {
@@ -1137,7 +1291,7 @@ unsafe fn handle_click(id: u32) {
                         thread::spawn(move || {
                             let res = do_uninstall(dir.clone(), true, |s, p| {
                                 send_worker(WorkerEvent::Progress(s.into(), p));
-                                thread::sleep(Duration::from_millis(80));
+                                thread::sleep(Duration::from_millis(if p >= 100 { 420 } else { 80 }));
                             });
                             match res {
                                 Ok(()) => send_worker(WorkerEvent::Done(
@@ -1306,13 +1460,14 @@ fn main() {
         MAIN_HWND.store(hwnd as isize, Ordering::Release);
 
         let dir = default_dir();
-        let installed = dir.join("VesperCEF.exe").is_file();
-        let start = if installed {
+        let mode = detect_mode(&dir);
+        let is_installed = mode != InstallMode::Install;
+        let start = if is_installed {
             start_menu_lnk().is_some_and(|p| p.exists())
         } else {
             true
         };
-        let desktop = if installed {
+        let desktop = if is_installed {
             desktop_lnk().is_some_and(|p| p.exists())
         } else {
             true
@@ -1324,14 +1479,15 @@ fn main() {
                 hwnd,
                 dpi,
                 screen: Screen::Form,
+                mode,
                 dir,
-                installed,
                 start,
                 desktop,
                 autostart,
                 prog_title: String::new(),
                 prog_step: String::new(),
                 prog_pct: 0,
+                done_sub: format!("VESPER {VERSION} is installed. You can launch the browser now."),
                 hover: 0,
                 hits: Vec::new(),
                 art,
