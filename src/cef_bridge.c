@@ -637,7 +637,7 @@ static cef_resource_handler_t* CEF_CALLBACK get_resource_handler(
                 if (pd) {
                     size_t cnt = pd->get_element_count(pd);
                     if (cnt > 0) {
-                        cef_post_data_element_t* elems[8];
+                        cef_post_data_element_t* elems[8] = {0};
                         size_t n = cnt < 8 ? cnt : 8;
                         pd->get_elements(pd, &n, elems);
                         for (size_t k = 0; k < n; k++) {
