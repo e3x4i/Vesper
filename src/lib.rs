@@ -38,16 +38,176 @@ use windows_sys::{
 };
 
 const SHELL_URL: &str = "https://vesper.internal/index.html";
+const POPUP_URL: &str = "https://vesper.internal/index.html?popup=1";
+const POPUP_ID: u64 = u64::MAX - 1;
 
 pub enum Event {
     Layout,
+    PopupBlur,
     Timer(usize),
     CloseRequest,
     TrayOpen,
     Quit,
     Notice(String),
+    UpdateReady(String),
     Command(&'static str),
     Cef(u64, c_int, String),
+}
+
+#[link(name = "winhttp")]
+extern "system" {
+    fn WinHttpOpen(
+        psz_agent: *const u16,
+        dw_access_type: u32,
+        psz_proxy: *const u16,
+        psz_proxy_bypass: *const u16,
+        dw_flags: u32,
+    ) -> *mut c_void;
+    fn WinHttpConnect(
+        h_session: *mut c_void,
+        pswz_server_name: *const u16,
+        n_server_port: u16,
+        dw_reserved: u32,
+    ) -> *mut c_void;
+    fn WinHttpOpenRequest(
+        h_connect: *mut c_void,
+        pwsz_verb: *const u16,
+        pwsz_object_name: *const u16,
+        pwsz_version: *const u16,
+        pwsz_referrer: *const u16,
+        ppwsz_accept_types: *const *const u16,
+        dw_flags: u32,
+    ) -> *mut c_void;
+    fn WinHttpSendRequest(
+        h_request: *mut c_void,
+        lpsz_headers: *const u16,
+        dw_headers_length: u32,
+        lp_optional: *mut c_void,
+        dw_optional_length: u32,
+        dw_total_length: u32,
+        dw_context: usize,
+    ) -> i32;
+    fn WinHttpReceiveResponse(h_request: *mut c_void, lp_reserved: *mut c_void) -> i32;
+    fn WinHttpReadData(
+        h_request: *mut c_void,
+        lp_buffer: *mut c_void,
+        dw_number_of_bytes_to_read: u32,
+        lpdw_number_of_bytes_read: *mut u32,
+    ) -> i32;
+    fn WinHttpCloseHandle(h_internet: *mut c_void) -> i32;
+}
+
+fn parse_ver(s: &str) -> (u32, u32, u32) {
+    let mut parts = s.trim().trim_start_matches(['v', 'V']).split('.');
+    let a = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+    let b = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+    let c = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+    (a, b, c)
+}
+
+fn check_latest_release() -> Option<String> {
+    unsafe {
+        let agent = native::wide(concat!("Vesper/", env!("CARGO_PKG_VERSION")));
+        let session = WinHttpOpen(agent.as_ptr(), 4, null(), null(), 0);
+        if session.is_null() {
+            return None;
+        }
+        let host = native::wide("api.github.com");
+        let conn = WinHttpConnect(session, host.as_ptr(), 443, 0);
+        if conn.is_null() {
+            WinHttpCloseHandle(session);
+            return None;
+        }
+        let verb = native::wide("GET");
+        let path = native::wide("/repos/e3x4i/Vesper/releases/latest");
+        let req = WinHttpOpenRequest(
+            conn,
+            verb.as_ptr(),
+            path.as_ptr(),
+            null(),
+            null(),
+            null(),
+            0x00800000,
+        );
+        if req.is_null() {
+            WinHttpCloseHandle(conn);
+            WinHttpCloseHandle(session);
+            return None;
+        }
+        let hdr = native::wide("Accept: application/vnd.github+json\r\n");
+        let ok = WinHttpSendRequest(
+            req,
+            hdr.as_ptr(),
+            (hdr.len() - 1) as u32,
+            null_mut(),
+            0,
+            0,
+            0,
+        ) != 0
+            && WinHttpReceiveResponse(req, null_mut()) != 0;
+        let mut body = Vec::new();
+        if ok {
+            let mut buf = [0u8; 4096];
+            loop {
+                let mut read: u32 = 0;
+                if WinHttpReadData(req, buf.as_mut_ptr() as _, buf.len() as u32, &mut read) == 0
+                    || read == 0
+                {
+                    break;
+                }
+                body.extend_from_slice(&buf[..read as usize]);
+                if body.len() > 65536 {
+                    break;
+                }
+            }
+        }
+        WinHttpCloseHandle(req);
+        WinHttpCloseHandle(conn);
+        WinHttpCloseHandle(session);
+        let v: Value = serde_json::from_slice(&body).ok()?;
+        let tag = v["tag_name"].as_str()?.trim_start_matches(['v', 'V']);
+        if parse_ver(tag) > parse_ver(env!("CARGO_PKG_VERSION")) {
+            Some(tag.to_string())
+        } else {
+            None
+        }
+    }
+}
+
+fn collect_chromium_nodes(node: &Value, out: &mut Vec<Link>) {
+    if let Some(arr) = node["children"].as_array() {
+        for ch in arr {
+            collect_chromium_nodes(ch, out);
+        }
+    } else if node["type"].as_str() == Some("url") {
+        if let Some(u) = node["url"].as_str() {
+            if cef::is_site(u) {
+                let title = node["name"].as_str().unwrap_or(u);
+                out.push(Link::new(title, u));
+            }
+        }
+    }
+}
+
+fn read_chromium_bookmarks() -> Vec<Link> {
+    let mut found = Vec::new();
+    let Some(local) = env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        return found;
+    };
+    let candidates = [
+        local.join(r"Google\Chrome\User Data\Default\Bookmarks"),
+        local.join(r"Microsoft\Edge\User Data\Default\Bookmarks"),
+    ];
+    for path in candidates {
+        let Ok(raw) = fs::read(&path) else { continue };
+        let Ok(v) = serde_json::from_slice::<Value>(&raw) else { continue };
+        if let Some(roots) = v["roots"].as_object() {
+            for (_, root_node) in roots {
+                collect_chromium_nodes(root_node, &mut found);
+            }
+        }
+    }
+    found
 }
 
 static QUEUE: OnceLock<Mutex<VecDeque<Event>>> = OnceLock::new();
@@ -175,6 +335,8 @@ extern "C" fn on_cef_key(_tab_id: u64, vk: c_int, modifiers: u32) -> c_int {
             116 => Some("hard"),
             82 => Some("reload"),
             72 => Some("history"),
+            70 => Some("find"),
+            78 if shift => Some("incognito"),
             68 => Some("bookmark"),
             74 => Some("downloads"),
             79 if shift => Some("favorites"),
@@ -231,6 +393,7 @@ struct Tab {
     scroll: Option<(String, [i32; 2])>,
     probe_nonce: Option<u64>,
     probing: Option<Instant>,
+    cred_nonce: u64,
     last: Instant,
 }
 
@@ -254,6 +417,7 @@ impl Tab {
             scroll: None,
             probe_nonce: None,
             probing: None,
+            cred_nonce: 0,
             last: Instant::now(),
         }
     }
@@ -262,8 +426,20 @@ impl Tab {
     }
 }
 
+struct DownloadRec {
+    name: String,
+    status: String,
+    pct: i32,
+    path: String,
+}
+
 struct App {
     ui: Window,
+    popup: native::PopupWin,
+    popup_ready: bool,
+    popup_kind: String,
+    popup_rect: (i32, i32, i32, i32),
+    popup_closed_at: Option<Instant>,
     root: PathBuf,
     p: Profile,
     vault: Vec<profile::VaultEntry>,
@@ -271,10 +447,16 @@ struct App {
     writer: Option<Writer>,
     tabs: Vec<Tab>,
     closed: VecDeque<Link>,
-    downloads: VecDeque<(String, String)>,
+    downloads: VecDeque<DownloadRec>,
     at: usize,
     seq: u64,
     panel: String,
+    panel_pending: bool,
+    snap_ts: u64,
+    find_open: bool,
+    pending_cred: Option<(String, String, String, bool)>,
+    incognito: bool,
+    update_ver: String,
     shell_ready: bool,
     dirty: bool,
     closing: bool,
@@ -297,12 +479,99 @@ impl App {
         cef::vesper_cef_exec_js(0, c.as_ptr());
     }
 
+    unsafe fn post_popup(&self, v: Value) {
+        if !self.popup_ready || self.closing {
+            return;
+        }
+        let js = format!("window.__vesperRecv&&window.__vesperRecv({});", v);
+        let c = cef::cstr(&js);
+        cef::vesper_cef_exec_js(POPUP_ID, c.as_ptr());
+    }
+
+    unsafe fn sync_popup_theme(&self) {
+        if !self.popup_ready || self.closing {
+            return;
+        }
+        self.post_popup(json!({
+            "kind": "popup_theme",
+            "theme": self.p.prefs.theme,
+            "accent": self.p.prefs.accent,
+            "icon_pack": self.p.prefs.icon_pack,
+            "transitions": self.p.prefs.transitions,
+            "update": self.update_ver
+        }));
+    }
+
+    unsafe fn close_popup(&mut self) {
+        if !self.popup_kind.is_empty() {
+            self.popup_kind.clear();
+            self.popup_closed_at = Some(Instant::now());
+            self.popup.hide();
+            cef::vesper_cef_resize(POPUP_ID, 0, 0, 1, 1, 0);
+        }
+    }
+
+    unsafe fn open_popup(&mut self, name: &str) -> bool {
+        if !self.popup_ready || self.popup.h.is_null() {
+            return false;
+        }
+        if name == "menu" {
+            if self.popup_kind == "menu" {
+                self.close_popup();
+                return true;
+            }
+            if self
+                .popup_closed_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(220))
+            {
+                return true;
+            }
+        }
+        let mut rc = RECT::default();
+        GetClientRect(self.ui.h, &mut rc);
+        let mut pt = POINT { x: 0, y: 0 };
+        windows_sys::Win32::Graphics::Gdi::ClientToScreen(self.ui.h, &mut pt);
+        let d = native::dpi(self.ui.h);
+        let (base_w, base_h) = if name == "save_cred" {
+            (332, 278)
+        } else {
+            (284, if self.update_ver.is_empty() { 476 } else { 520 })
+        };
+        let pw = (base_w * d + 48) / 96;
+        let ph = (base_h * d + 48) / 96;
+        let margin = (12 * d + 48) / 96;
+        let px = pt.x + (rc.right - pw - margin).max(0);
+        let py = pt.y + self.top_h() + (6 * d + 48) / 96;
+
+        self.popup_kind = name.into();
+        self.popup_rect = (px, py, pw, ph);
+        self.sync_popup_theme();
+        if name == "save_cred" {
+            if let Some((site, user, _, upd)) = &self.pending_cred {
+                self.post_popup(json!({
+                    "kind": "panel",
+                    "name": "save_cred",
+                    "site": site,
+                    "username": user,
+                    "update": upd
+                }));
+            }
+        } else {
+            self.post_popup(json!({"kind": "panel", "name": "menu"}));
+        }
+        cef::vesper_cef_resize(POPUP_ID, 0, 0, pw, ph, 1);
+        self.popup.show_at(px, py, pw, ph);
+        cef::vesper_cef_focus(POPUP_ID);
+        true
+    }
+
     unsafe fn top_h(&self) -> i32 {
         if self.ui.full {
             0
         } else {
+            let base = if self.find_open && !self.cur().url.is_empty() { 122 } else { 80 };
             let d = native::dpi(self.ui.h);
-            (80 * d + 48) / 96
+            (base * d + 48) / 96
         }
     }
 
@@ -314,17 +583,16 @@ impl App {
         let h = r.bottom.max(1);
         let top = self.top_h();
         let cur = self.cur();
-        let show_page = !cur.url.is_empty() && cur.live && self.panel.is_empty();
+        let show_page = !cur.url.is_empty() && cur.live && (self.panel.is_empty() || self.panel_pending);
 
-        // Shell covers full window when showing home or any panel/menu/settings,
-        // or just the top bar (80px) when a web page is visible below it.
-        let shell_h = if show_page { top } else { h };
+        // Keep shell at full window height behind the active web tab so opening/closing
+        // menus and settings never triggers a GPU swapchain resize flash.
         let shell_vis = if active && (!self.ui.full || !show_page) {
             1
         } else {
             0
         };
-        cef::vesper_cef_resize(0, 0, 0, w, shell_h.max(1), shell_vis);
+        cef::vesper_cef_resize(0, 0, 0, w, h, shell_vis);
 
         for (i, t) in self.tabs.iter().enumerate() {
             if t.live {
@@ -361,6 +629,17 @@ impl App {
                 })
             })
             .collect();
+        let downloading = self.downloads.iter().any(|d| d.status == "Downloading");
+        let show_find = self.find_open && !t.url.is_empty();
+        let mut suggest_sites = Vec::with_capacity(64);
+        for l in self.p.favorites.iter().take(40) {
+            suggest_sites.push(json!({"t": l.title, "u": l.url, "f": 1}));
+        }
+        for l in self.p.history.iter().take(60) {
+            if !self.p.favorites.iter().any(|f| f.url == l.url) {
+                suggest_sites.push(json!({"t": l.title, "u": l.url, "f": 0}));
+            }
+        }
         self.post(json!({
             "kind": "state",
             "tabs": tabs,
@@ -372,9 +651,16 @@ impl App {
             "max": IsZoomed(self.ui.h) != 0,
             "full": self.ui.full,
             "min": IsIconic(self.ui.h) != 0 || IsWindowVisible(self.ui.h) == 0,
+            "find": show_find,
+            "downloading": downloading,
+            "incognito": self.incognito,
+            "update": self.update_ver,
             "prefs": self.p.prefs,
-            "shortcuts": self.p.shortcuts
+            "shortcuts": self.p.shortcuts,
+            "searches": &self.p.searches[..self.p.searches.len().min(60)],
+            "suggest_sites": suggest_sites
         }));
+        self.sync_popup_theme();
     }
 
     unsafe fn changed(&mut self) {
@@ -443,43 +729,85 @@ impl App {
     }
 
     unsafe fn dismiss(&mut self) {
+        self.close_popup();
         self.vault_unlocked = false;
+        self.snap_ts = 0;
+        self.panel_pending = false;
         if !self.panel.is_empty() {
             self.panel.clear();
-            self.post(json!({"kind": "dismiss"}));
             self.layout();
+            self.post(json!({"kind": "dismiss"}));
         }
     }
 
     unsafe fn open_panel(&mut self, name: &str) {
-        if self.panel == name {
+        self.open_panel_cat(name, -1);
+    }
+
+    unsafe fn open_panel_cat(&mut self, name: &str, cat: i64) {
+        if (name == "menu" || name == "save_cred") && self.panel.is_empty() && self.open_popup(name) {
+            return;
+        }
+        self.close_popup();
+        if self.panel == name && cat < 0 {
             self.dismiss();
             return;
         }
         if self.ui.full {
             self.ui.fullscreen(false);
         }
+        let mut wait_ready = false;
+        if self.panel.is_empty()
+            && !self.cur().url.is_empty()
+            && self.cur().live
+            && IsWindowVisible(self.ui.h) != 0
+            && IsIconic(self.ui.h) == 0
+        {
+            let snap_path = self.root.join("images").join("snap.jpg");
+            let top = self.top_h();
+            if native::capture_page_jpg(self.ui.h, top, &snap_path) {
+                self.snap_ts = now_ms() as u64;
+                wait_ready = true;
+            } else {
+                self.snap_ts = 0;
+            }
+        }
         self.panel = name.into();
+        self.panel_pending = wait_ready;
         self.layout();
+        let snap = self.snap_ts;
         match name {
             "history" | "favorites" => {
                 self.post(json!({
                     "kind": "library",
                     "name": name,
+                    "snap": snap,
                     "history": self.p.history,
                     "favorites": self.p.favorites,
                     "closed": !self.closed.is_empty()
                 }));
             }
             "notes" => {
-                self.post(json!({"kind": "panel", "name": "notes", "notes": self.p.notes}));
+                self.post(json!({"kind": "panel", "name": "notes", "snap": snap, "notes": self.p.notes}));
             }
             "downloads" => {
-                self.post(json!({"kind": "panel", "name": "downloads"}));
+                self.post(json!({"kind": "panel", "name": "downloads", "snap": snap}));
                 self.push_downloads();
             }
+            "save_cred" => {
+                if let Some((site, user, _, upd)) = &self.pending_cred {
+                    self.post(json!({
+                        "kind": "panel",
+                        "name": "save_cred",
+                        "snap": snap,
+                        "site": site,
+                        "username": user,
+                        "update": upd
+                    }));
+                }
+            }
             _ => {
-                self.post(json!({"kind": "panel", "name": name}));
+                self.post(json!({"kind": "panel", "name": name, "snap": snap, "category": cat}));
             }
         }
     }
@@ -491,7 +819,7 @@ impl App {
         let items: Vec<_> = self
             .downloads
             .iter()
-            .map(|(n, st)| json!([n, st]))
+            .map(|d| json!({"name": d.name, "status": d.status, "pct": d.pct, "path": d.path}))
             .collect();
         self.post(json!({"kind": "downloads", "items": items}));
     }
@@ -585,10 +913,18 @@ impl App {
     }
 
     unsafe fn navigate(&mut self, input: &str) {
-        let Some(url) = cef::resolve(input, self.p.prefs.engine, true) else {
+        let trimmed = input.trim();
+        let is_search = cef::resolve(trimmed, self.p.prefs.engine, false).is_none();
+        let Some(url) = cef::resolve(trimmed, self.p.prefs.engine, true) else {
             self.notice("Enter an HTTP or HTTPS address or a search term.");
             return;
         };
+        if is_search && !trimmed.is_empty() && !self.p.prefs.memory_history && !self.incognito {
+            let q: String = trimmed.chars().take(200).collect();
+            self.p.searches.retain(|x| !x.eq_ignore_ascii_case(&q));
+            self.p.searches.insert(0, q);
+            self.p.searches.truncate(100);
+        }
         self.dismiss();
         let t = &mut self.tabs[self.at];
         t.url = url.clone();
@@ -653,6 +989,63 @@ impl App {
         }
     }
 
+    unsafe fn inject_cred_watcher(&mut self, i: usize) {
+        if self.incognito || !self.tabs[i].live {
+            return;
+        }
+        let Ok(u) = url::Url::parse(&self.tabs[i].url) else { return };
+        let Some(host) = u.host_str() else { return };
+        if u.scheme() != "https" && !security::is_loopback_host(host) {
+            return;
+        }
+        self.seq += 1;
+        let nonce = self.seq ^ (now_ms() as u64) ^ 0x5653_5043;
+        self.tabs[i].cred_nonce = nonce;
+        let js = format!(
+            "(()=>{{if(window.__vspCredN==={nonce})return;window.__vspCredN={nonce};const emit=(root)=>{{const p=(root||document).querySelector('input[type=\"password\"]:not([disabled])');if(!p||!p.value||p.value.length<2)return;const box=p.closest('form')||document;const cands=[...box.querySelectorAll('input:not([disabled]):not([type=\"hidden\"])')];let u='';for(const el of cands){{if(el===p)break;const t=(el.type||'text').toLowerCase();if((t==='email'||t==='text'||t==='tel')&&el.value&&el.value.trim()){{u=el.value.trim()}}}}console.debug('__VSP_CRED_{nonce}:'+JSON.stringify({{u,p:p.value}}));}};document.addEventListener('submit',e=>emit(e.target),true);document.addEventListener('keydown',e=>{{if(e.key==='Enter'&&e.target&&e.target.type==='password')emit(e.target.closest('form')||document)}},true);document.addEventListener('click',e=>{{const b=e.target&&e.target.closest&&e.target.closest('button,input[type=\"submit\"]');if(b)emit(b.closest('form')||document)}},true);}})();"
+        );
+        let c = cef::cstr(&js);
+        cef::vesper_cef_exec_js(self.tabs[i].id, c.as_ptr());
+    }
+
+    unsafe fn handle_cred_capture(&mut self, i: usize, msg: &str) {
+        if self.incognito || self.tabs[i].cred_nonce == 0 {
+            return;
+        }
+        let prefix = format!("__VSP_CRED_{}:", self.tabs[i].cred_nonce);
+        let Some(payload) = msg.strip_prefix(&prefix) else {
+            return;
+        };
+        let Ok(v) = serde_json::from_str::<Value>(payload) else {
+            return;
+        };
+        let username: String = v["u"].as_str().unwrap_or("").trim().chars().take(256).collect();
+        let password: String = v["p"].as_str().unwrap_or("").chars().take(512).collect();
+        if password.len() < 2 {
+            return;
+        }
+        let Ok(u) = url::Url::parse(&self.tabs[i].url) else {
+            return;
+        };
+        let Some(raw_host) = u.host_str() else { return };
+        let site = raw_host.trim_start_matches("www.").to_ascii_lowercase();
+        if site.is_empty() {
+            return;
+        }
+        if let Some(existing) = self.vault.iter().find(|e| {
+            e.site.eq_ignore_ascii_case(&site)
+                && (username.is_empty() || e.username.eq_ignore_ascii_case(&username))
+        }) {
+            if existing.password == password {
+                return; // already saved identically
+            }
+            self.pending_cred = Some((site, username, password, true));
+        } else {
+            self.pending_cred = Some((site, username, password, false));
+        }
+        self.open_panel("save_cred");
+    }
+
     unsafe fn finish_probe(&mut self, tab_id: u64, msg: &str) {
         let Some(i) = self.index(tab_id) else {
             return;
@@ -667,6 +1060,7 @@ impl App {
         self.tabs[i].probe_nonce = None;
         self.tabs[i].probing = None;
         let Ok(pos) = serde_json::from_str::<[i32; 2]>(payload) else {
+            native::trace_event(&format!("probe_reject:{payload}"));
             return;
         };
         if i == self.at
@@ -841,6 +1235,20 @@ impl App {
                 }
             }
             "dismiss" => self.dismiss(),
+            "find" => {
+                if !self.cur().url.is_empty() && self.cur().live {
+                    self.dismiss();
+                    self.find_open = true;
+                    self.layout();
+                    self.refresh();
+                    self.post(json!({"kind": "find_open"}));
+                }
+            }
+            "incognito" => {
+                if let Ok(exe) = env::current_exe() {
+                    let _ = std::process::Command::new(exe).arg("--incognito").spawn();
+                }
+            }
             "settings" | "notes" | "links" | "engine" | "history" | "favorites" | "downloads" => {
                 self.open_panel(k);
             }
@@ -966,6 +1374,7 @@ impl App {
                     }
                     if o.memory_history && !self.p.prefs.memory_history {
                         self.p.history.clear();
+                        self.p.searches.clear();
                         self.closed.clear();
                     }
                     security::sync_flags(&o);
@@ -1037,6 +1446,210 @@ impl App {
                 let _ = profile::save_vault(&self.root, &self.vault);
                 self.send_vault(false);
             }
+            "vault_fill" => {
+                if !self.vault_unlocked || self.cur().url.is_empty() || !self.cur().live {
+                    return;
+                }
+                if let Some(entry) = self.vault.iter().find(|e| e.id == id).cloned() {
+                    let u_json = serde_json::to_string(&entry.username).unwrap_or_else(|_| "\"\"".into());
+                    let p_json = serde_json::to_string(&entry.password).unwrap_or_else(|_| "\"\"".into());
+                    let js = format!(
+                        "(()=>{{const set=(el,val)=>{{if(!el)return;const d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d&&d.set?d.set.call(el,val):(el.value=val);el.dispatchEvent(new Event('input',{{bubbles:true}}));el.dispatchEvent(new Event('change',{{bubbles:true}}));}};const p=document.querySelector('input[type=\"password\"]:not([disabled])');if(p){{set(p,{p_json});const form=p.closest('form')||document;const u=form.querySelector('input[type=\"email\"],input[type=\"text\"],input[name*=\"user\" i],input[name*=\"login\" i],input[autocomplete=\"username\"]');if(u&&u!==p)set(u,{u_json});}}}})();"
+                    );
+                    let c = cef::cstr(&js);
+                    cef::vesper_cef_exec_js(self.cur().id, c.as_ptr());
+                    self.dismiss();
+                }
+            }
+            "cred_save" => {
+                if let Some((site, orig_user, password, _)) = self.pending_cred.take() {
+                    let custom_user: String = v["username"]
+                        .as_str()
+                        .unwrap_or(&orig_user)
+                        .trim()
+                        .chars()
+                        .take(256)
+                        .collect();
+                    let username = if custom_user.is_empty() { orig_user } else { custom_user };
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs();
+                    if let Some(existing) = self.vault.iter_mut().find(|e| {
+                        e.site.eq_ignore_ascii_case(&site)
+                            && (username.is_empty() || e.username.eq_ignore_ascii_case(&username))
+                    }) {
+                        if !username.is_empty() {
+                            existing.username = username;
+                        }
+                        existing.password = password;
+                        existing.updated = now;
+                    } else if self.vault.len() < 500 {
+                        let next_id = self.vault.iter().map(|e| e.id).max().unwrap_or(0) + 1;
+                        self.vault.push(profile::VaultEntry {
+                            id: next_id,
+                            site,
+                            username,
+                            password,
+                            updated: now,
+                        });
+                    }
+                    let _ = profile::save_vault(&self.root, &self.vault);
+                    if self.vault_unlocked {
+                        self.send_vault(false);
+                    }
+                    self.dismiss();
+                }
+            }
+            "cred_dismiss" => {
+                self.pending_cred = None;
+                self.dismiss();
+            }
+            "panel_ready" => {
+                if self.panel_pending {
+                    self.panel_pending = false;
+                    self.layout();
+                }
+            }
+            "popup_height" => {
+                if !self.popup_kind.is_empty() {
+                    let css_h = v["id"].as_i64().unwrap_or(0) as i32;
+                    if css_h >= 120 && css_h <= 700 {
+                        let d = native::dpi(self.ui.h);
+                        let ph = (css_h * d + 48) / 96;
+                        let (px, py, pw, _) = self.popup_rect;
+                        self.popup_rect.3 = ph;
+                        cef::vesper_cef_resize(POPUP_ID, 0, 0, pw, ph, 1);
+                        self.popup.resize_at(px, py, pw, ph);
+                    }
+                }
+            }
+            "settings" => {
+                let cat = v["id"].as_i64().unwrap_or(-1);
+                self.open_panel_cat("settings", cat);
+            }
+            "omni_show" => {
+                if !self.popup_ready || self.popup.h.is_null() || !self.panel.is_empty() {
+                    return;
+                }
+                let x = v["x"].as_f64().unwrap_or(0.0);
+                let y = v["y"].as_f64().unwrap_or(80.0);
+                let w = v["w"].as_f64().unwrap_or(480.0);
+                let h = v["h"].as_f64().unwrap_or(200.0);
+                let d = native::dpi(self.ui.h) as f64 / 96.0;
+                let mut pt = POINT { x: 0, y: 0 };
+                windows_sys::Win32::Graphics::Gdi::ClientToScreen(self.ui.h, &mut pt);
+                let px = pt.x + (x * d).round() as i32;
+                let py = pt.y + (y * d).round() as i32;
+                let pw = (w * d).round().max(200.0) as i32;
+                let ph = (h * d).round().clamp(44.0, 460.0) as i32;
+                self.popup_kind = "omnibox".into();
+                self.popup_rect = (px, py, pw, ph);
+                self.sync_popup_theme();
+                self.post_popup(json!({
+                    "kind": "omni_render",
+                    "items": v["items"],
+                    "active": v["active"],
+                    "query": v["query"]
+                }));
+                cef::vesper_cef_resize(POPUP_ID, 0, 0, pw, ph, 1);
+                self.popup.show_noactivate(px, py, pw, ph);
+            }
+            "omni_hide" => {
+                if self.popup_kind == "omnibox" {
+                    self.close_popup();
+                }
+            }
+            "omni_pick" => {
+                self.close_popup();
+                if !s.is_empty() {
+                    self.navigate(s);
+                }
+            }
+            "omni_del_search" => {
+                if !s.is_empty() {
+                    self.p.searches.retain(|x| !x.eq_ignore_ascii_case(s));
+                    self.changed();
+                    self.refresh();
+                }
+            }
+            "find" => {
+                if self.cur().live && !self.cur().url.is_empty() {
+                    let fwd = if v["back"] == true { 0 } else { 1 };
+                    let next = if v["next"] == true { 1 } else { 0 };
+                    if s.is_empty() {
+                        cef::vesper_cef_stop_find(self.cur().id);
+                        self.post(json!({"kind": "find_res", "active": 0, "count": 0}));
+                    } else {
+                        let c = cef::cstr(s);
+                        cef::vesper_cef_find(self.cur().id, c.as_ptr(), fwd, next);
+                    }
+                }
+            }
+            "find_close" => {
+                if self.find_open {
+                    self.find_open = false;
+                    if self.cur().live {
+                        cef::vesper_cef_stop_find(self.cur().id);
+                    }
+                    self.layout();
+                    self.refresh();
+                }
+            }
+            "dl_open" => {
+                if !s.is_empty() && std::path::Path::new(s).is_file() {
+                    let _ = std::process::Command::new("explorer.exe").arg(s).spawn();
+                }
+            }
+            "dl_folder" => {
+                if !s.is_empty() {
+                    let _ = std::process::Command::new("explorer.exe")
+                        .arg(format!("/select,{s}"))
+                        .spawn();
+                }
+            }
+            "reorder" => {
+                let to = v["to"].as_u64().unwrap_or(0) as usize;
+                if let Some(from) = self.index(id) {
+                    if from != to && to < self.tabs.len() {
+                        let active_id = self.tabs[self.at].id;
+                        let item = self.tabs.remove(from);
+                        self.tabs.insert(to, item);
+                        if let Some(new_at) = self.index(active_id) {
+                            self.at = new_at;
+                        }
+                        self.changed();
+                        self.refresh();
+                    }
+                }
+            }
+            "import_bookmarks" => {
+                let imported = read_chromium_bookmarks();
+                let mut added = 0usize;
+                for link in imported {
+                    if self.p.favorites.len() >= 500 {
+                        break;
+                    }
+                    if !self.p.favorites.iter().any(|x| x.url == link.url) {
+                        self.p.favorites.push(link);
+                        added += 1;
+                    }
+                }
+                if added > 0 {
+                    self.changed();
+                    self.refresh();
+                }
+                if self.panel == "favorites" {
+                    self.post(json!({
+                        "kind": "library",
+                        "name": "favorites",
+                        "history": self.p.history,
+                        "favorites": self.p.favorites,
+                        "closed": !self.closed.is_empty()
+                    }));
+                }
+                self.post(json!({"kind": "imported", "count": added}));
+            }
             "remove" => {
                 let list = if self.panel == "history" {
                     &mut self.p.history
@@ -1102,9 +1715,11 @@ impl App {
     unsafe fn handle(&mut self, e: Event) {
         match e {
             Event::Layout => {
+                self.close_popup();
                 self.layout();
                 self.refresh();
             }
+            Event::PopupBlur => self.close_popup(),
             Event::Timer(1) => self.run_memory_saver(),
             Event::Timer(2) => {
                 KillTimer(self.ui.h, 2);
@@ -1117,11 +1732,31 @@ impl App {
             Event::TrayOpen => self.restore_from_tray(),
             Event::Quit => self.begin_quit(),
             Event::Notice(s) => self.notice(&s),
+            Event::UpdateReady(ver) => {
+                self.update_ver = ver;
+                self.refresh();
+            }
             Event::Command(c) => self.command(c),
             Event::Cef(tab_id, kind, text) => {
+                if kind != 10 {
+                    native::trace_event(&format!("cef:tab={tab_id},k={kind}"));
+                } else if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                    if let Some(a) = v["action"].as_str() {
+                        native::trace_event(&format!("ui:{a}"));
+                    }
+                    self.handle_ui_msg(v);
+                    return;
+                }
                 if kind == 10 {
-                    if let Ok(v) = serde_json::from_str::<Value>(&text) {
-                        self.handle_ui_msg(v);
+                    return;
+                }
+                if tab_id == POPUP_ID {
+                    if kind == 5 && text.starts_with("0,") && !self.popup_ready {
+                        self.popup_ready = true;
+                        self.sync_popup_theme();
+                        cef::vesper_cef_resize(POPUP_ID, 0, 0, 1, 1, 0);
+                    } else if kind == 2 && self.closing && cef::vesper_cef_open_count() == 0 {
+                        cef::vesper_cef_quit_loop();
                     }
                     return;
                 }
@@ -1130,6 +1765,9 @@ impl App {
                         self.layout();
                     } else if kind == 5 && text.starts_with("0,") && !self.shell_ready {
                         self.shell_ready = true;
+                        if !self.cur().url.is_empty() && !self.cur().live {
+                            self.ensure_live(self.at);
+                        }
                         self.layout();
                         self.refresh();
                     } else if kind == 2 && self.closing && cef::vesper_cef_open_count() == 0 {
@@ -1142,14 +1780,39 @@ impl App {
                     return;
                 }
                 if kind == 7 {
-                    if let Some((name, st)) = text.split_once('|') {
-                        if let Some(pos) = self.downloads.iter().position(|(n, _)| n == name) {
-                            self.downloads[pos].1 = st.into();
+                    let parts: Vec<&str> = text.splitn(4, '|').collect();
+                    if parts.len() >= 2 {
+                        let name = parts[0].to_string();
+                        let status = parts[1].to_string();
+                        let pct = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+                        let path = parts.get(3).copied().unwrap_or("").to_string();
+                        if let Some(pos) = self.downloads.iter().position(|d| {
+                            (!path.is_empty() && d.path == path) || d.name == name
+                        }) {
+                            self.downloads[pos].status = status;
+                            self.downloads[pos].pct = pct;
+                            if !path.is_empty() {
+                                self.downloads[pos].path = path;
+                            }
                         } else {
-                            self.downloads.push_front((name.into(), st.into()));
-                            self.downloads.truncate(20);
+                            self.downloads.push_front(DownloadRec {
+                                name,
+                                status,
+                                pct,
+                                path,
+                            });
+                            self.downloads.truncate(30);
                         }
+                        self.refresh();
                         self.push_downloads();
+                    }
+                    return;
+                }
+                if kind == 13 {
+                    if let Some((a, c)) = text.split_once('|') {
+                        let active: i32 = a.parse().unwrap_or(0);
+                        let count: i32 = c.parse().unwrap_or(0);
+                        self.post(json!({"kind": "find_res", "active": active, "count": count}));
                     }
                     return;
                 }
@@ -1199,6 +1862,7 @@ impl App {
                                 self.tabs[i].can_fwd = parts[2] == "1";
                                 if was_loading && !self.tabs[i].loading {
                                     self.restore_scroll(i);
+                                    self.inject_cred_watcher(i);
                                 }
                                 self.refresh();
                             }
@@ -1218,7 +1882,13 @@ impl App {
                                 self.post(json!({"kind": "icon", "id": tab_id, "icon": text}));
                             }
                         }
-                        12 => self.finish_probe(tab_id, &text),
+                        12 => {
+                            if text.starts_with("__VSP_CRED_") {
+                                self.handle_cred_capture(i, &text);
+                            } else {
+                                self.finish_probe(tab_id, &text);
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -1464,8 +2134,9 @@ pub extern "C" fn RunWinMain(
 
         let trial = env::var("VESPER_TRIAL").ok();
         let bench = trial.is_some();
+        let incognito = env::args().any(|a| a == "--incognito");
 
-        if !bench {
+        if !bench && !incognito {
             let mutex = CreateMutexW(null(), 0, w!("Local\\VesperCef050"));
             if mutex.is_null() || GetLastError() == ERROR_ALREADY_EXISTS {
                 let h = FindWindowW(w!("VesperCef050Window"), null());
@@ -1484,22 +2155,48 @@ pub extern "C" fn RunWinMain(
         let base = env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(env::temp_dir);
+        let normal_root = base.join("VesperCef050");
         let root = if bench {
             base.join("VesperBench")
                 .join("RustCef050")
                 .join(format!("{}-{}", std::process::id(), now_ms()))
+        } else if incognito {
+            env::temp_dir().join(format!("VesperIncognito-{}-{}", std::process::id(), now_ms()))
         } else {
-            base.join("VesperCef050")
+            normal_root.clone()
         };
         if fs::create_dir_all(root.join("images")).is_err() {
             return 1;
         }
-        let Ok(p) = Profile::load(&root) else {
-            MessageBoxW(null_mut(), w!("Cannot read the profile."), w!("Vesper"), MB_OK);
-            return 1;
+        native::install_crash_logger(root.join("crash_trace.txt"));
+        let mut p = if incognito {
+            let mut inc = Profile::default();
+            if let Ok(base_p) = Profile::load(&normal_root) {
+                inc.prefs.theme = base_p.prefs.theme;
+                inc.prefs.accent = base_p.prefs.accent;
+                inc.prefs.icon_pack = base_p.prefs.icon_pack;
+                inc.prefs.search_pos = base_p.prefs.search_pos;
+                inc.prefs.clock_pos = base_p.prefs.clock_pos;
+                inc.prefs.adblock = base_p.prefs.adblock;
+                inc.prefs.trackers = base_p.prefs.trackers;
+                inc.prefs.https_only = base_p.prefs.https_only;
+            }
+            inc.prefs.memory_history = true;
+            inc.prefs.restore = false;
+            inc.prefs.tray = false;
+            inc
+        } else {
+            match Profile::load(&root) {
+                Ok(prof) => prof,
+                Err(_) => {
+                    MessageBoxW(null_mut(), w!("Cannot read the profile."), w!("Vesper"), MB_OK);
+                    return 1;
+                }
+            }
         };
+        p.prefs.sanitize();
         security::sync_flags(&p.prefs);
-        if !bench && p.prefs.hello_lock && !security::verify_windows_hello(null_mut()) {
+        if !bench && !incognito && p.prefs.hello_lock && !security::verify_windows_hello(null_mut()) {
             return 0;
         }
 
@@ -1573,24 +2270,62 @@ pub extern "C" fn RunWinMain(
             c_shell.as_ptr(),
         );
 
-        let vault = profile::load_vault(&root);
+        let popup = if bench {
+            native::PopupWin { h: null_mut() }
+        } else {
+            let pw = native::PopupWin::new(ui.h);
+            if !pw.h.is_null() {
+                let c_pop = cef::cstr(POPUP_URL);
+                cef::vesper_cef_create_tab(
+                    POPUP_ID,
+                    1,
+                    pw.h as *mut c_void,
+                    0,
+                    0,
+                    332,
+                    520,
+                    c_pop.as_ptr(),
+                );
+            }
+            pw
+        };
+
+        let vault = if incognito { Vec::new() } else { profile::load_vault(&root) };
         let app = App {
             ui,
+            popup,
+            popup_ready: false,
+            popup_kind: String::new(),
+            popup_rect: (0, 0, 332, 520),
+            popup_closed_at: None,
             root: root.clone(),
             p,
             vault,
             vault_unlocked: false,
-            writer,
+            writer: if incognito { None } else { writer },
             tabs,
             closed: VecDeque::new(),
             downloads: VecDeque::new(),
             at,
             seq,
             panel: String::new(),
+            panel_pending: false,
+            snap_ts: 0,
+            find_open: false,
+            pending_cred: None,
+            incognito,
+            update_ver: String::new(),
             shell_ready: false,
             dirty: false,
             closing: false,
         };
+        if !bench && !incognito {
+            std::thread::spawn(|| {
+                if let Some(ver) = check_latest_release() {
+                    send(Event::UpdateReady(ver));
+                }
+            });
+        }
         let hwnd = app.ui.h;
         APP.with(|c| *c.borrow_mut() = Some(app));
         ShowWindow(hwnd, if bench { SW_SHOWNOACTIVATE } else { SW_SHOW });
@@ -1608,7 +2343,7 @@ pub extern "C" fn RunWinMain(
             DestroyWindow(app.ui.h);
         }
         cef::vesper_cef_shutdown();
-        if bench {
+        if bench || incognito {
             let _ = fs::remove_dir_all(&root);
         }
         code

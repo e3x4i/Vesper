@@ -11,6 +11,7 @@
 #include "include/capi/cef_client_capi.h"
 #include "include/capi/cef_display_handler_capi.h"
 #include "include/capi/cef_download_handler_capi.h"
+#include "include/capi/cef_find_handler_capi.h"
 #include "include/capi/cef_keyboard_handler_capi.h"
 #include "include/capi/cef_life_span_handler_capi.h"
 #include "include/capi/cef_load_handler_capi.h"
@@ -35,6 +36,7 @@
 //  10 = ui_ipc (json body from shell POST https://vesper.internal/ipc)
 //  11 = favicon (url)
 //  12 = probe_result (console __VSP_<nonce>:<json>)
+//  13 = find_result ("active|count")
 typedef void (*VesperCefCallback)(uint64_t tab_id, int kind, const char* text);
 
 // Policy callback into Rust (lock-free atomic checks, safe from IO thread):
@@ -280,6 +282,7 @@ typedef struct TabClient {
     cef_request_handler_t req;
     cef_resource_request_handler_t res_req;
     cef_download_handler_t download;
+    cef_find_handler_t find;
     cef_permission_handler_t perm;
     cef_keyboard_handler_t keyboard;
     volatile LONG refs;
@@ -318,6 +321,7 @@ DEF_SUB_RC(load, load)
 DEF_SUB_RC(req, req)
 DEF_SUB_RC(res, res_req)
 DEF_SUB_RC(dl, download)
+DEF_SUB_RC(fnd, find)
 DEF_SUB_RC(pm, perm)
 DEF_SUB_RC(kb, keyboard)
 
@@ -712,13 +716,33 @@ static void CEF_CALLBACK on_download_updated(
             : item->is_canceled(item) ? "Canceled"
             : item->is_interrupted(item) ? "Interrupted"
             : "Downloading";
-        char msg[512];
-        snprintf(msg, sizeof(msg), "%s|%s", name, st);
+        int pct = item->is_complete(item) ? 100 : item->get_percent_complete(item);
+        char msg[1024];
+        snprintf(msg, sizeof(msg), "%s|%s|%d|%s", name, st, pct, path ? path : "");
         g_cb(c->tab_id, 7, msg);
         free(path);
     }
     if (callback) callback->base.release(&callback->base);
     if (item) item->base.release(&item->base);
+    if (browser) browser->base.release(&browser->base);
+}
+
+static void CEF_CALLBACK on_find_result(
+    cef_find_handler_t* self,
+    cef_browser_t* browser,
+    int identifier,
+    int count,
+    const cef_rect_t* selectionRect,
+    int activeMatchOrdinal,
+    int finalUpdate
+) {
+    (void)identifier; (void)selectionRect; (void)finalUpdate;
+    TabClient* c = SUB_TO_CLIENT(self, find);
+    if (!c->is_shell && g_cb) {
+        char msg[64];
+        snprintf(msg, sizeof(msg), "%d|%d", activeMatchOrdinal, count);
+        g_cb(c->tab_id, 13, msg);
+    }
     if (browser) browser->base.release(&browser->base);
 }
 
@@ -783,6 +807,7 @@ static cef_display_handler_t* CEF_CALLBACK get_disp(cef_client_t* s) { TabClient
 static cef_load_handler_t* CEF_CALLBACK get_load(cef_client_t* s) { TabClient* c = (TabClient*)s; rc_add_ref(&c->client.base); return &c->load; }
 static cef_request_handler_t* CEF_CALLBACK get_req(cef_client_t* s) { TabClient* c = (TabClient*)s; rc_add_ref(&c->client.base); return &c->req; }
 static cef_download_handler_t* CEF_CALLBACK get_dl(cef_client_t* s) { TabClient* c = (TabClient*)s; rc_add_ref(&c->client.base); return &c->download; }
+static cef_find_handler_t* CEF_CALLBACK get_fnd(cef_client_t* s) { TabClient* c = (TabClient*)s; rc_add_ref(&c->client.base); return &c->find; }
 static cef_permission_handler_t* CEF_CALLBACK get_pm(cef_client_t* s) { TabClient* c = (TabClient*)s; rc_add_ref(&c->client.base); return &c->perm; }
 static cef_keyboard_handler_t* CEF_CALLBACK get_kb(cef_client_t* s) { TabClient* c = (TabClient*)s; rc_add_ref(&c->client.base); return &c->keyboard; }
 
@@ -805,6 +830,7 @@ static TabClient* create_tab_client(uint64_t tab_id, int is_shell) {
     c->client.get_keyboard_handler = get_kb;
     if (!is_shell) {
         c->client.get_download_handler = get_dl;
+        c->client.get_find_handler = get_fnd;
         c->client.get_permission_handler = get_pm;
     }
 
@@ -852,6 +878,11 @@ static TabClient* create_tab_client(uint64_t tab_id, int is_shell) {
     c->download.base.has_one_ref = dl_one; c->download.base.has_at_least_one_ref = dl_any;
     c->download.on_before_download = on_before_download;
     c->download.on_download_updated = on_download_updated;
+
+    c->find.base.size = sizeof(cef_find_handler_t);
+    c->find.base.add_ref = fnd_add_ref; c->find.base.release = fnd_release;
+    c->find.base.has_one_ref = fnd_one; c->find.base.has_at_least_one_ref = fnd_any;
+    c->find.on_find_result = on_find_result;
 
     c->perm.base.size = sizeof(cef_permission_handler_t);
     c->perm.base.add_ref = pm_add_ref; c->perm.base.release = pm_release;
@@ -911,11 +942,15 @@ int vesper_cef_init(
     if (cache_dir && cache_dir[0]) {
         utf8_to_cef(cache_dir, &settings.root_cache_path);
         utf8_to_cef(cache_dir, &settings.cache_path);
+        char log_path[MAX_PATH * 2];
+        snprintf(log_path, sizeof(log_path), "%s\\vesper_cef.log", cache_dir);
+        utf8_to_cef(log_path, &settings.log_file);
     }
 
     int ok = cef_initialize(&args, &settings, NULL, sandbox_info);
     cef_string_clear(&settings.root_cache_path);
     cef_string_clear(&settings.cache_path);
+    cef_string_clear(&settings.log_file);
     return ok;
 }
 
@@ -979,13 +1014,15 @@ void vesper_cef_resize(uint64_t tab_id, int x, int y, int w, int h, int visible)
     TabSlot* slot = find_slot(tab_id);
     if (!slot) return;
     if (slot->hwnd) {
+        HWND z = (tab_id == 0) ? HWND_BOTTOM : HWND_TOP;
+        UINT flags = SWP_NOACTIVATE | (visible ? SWP_SHOWWINDOW : (SWP_HIDEWINDOW | SWP_NOZORDER));
         SetWindowPos(
             slot->hwnd,
-            NULL,
+            z,
             x, y,
             w > 1 ? w : 1,
             h > 1 ? h : 1,
-            SWP_NOZORDER | SWP_NOACTIVATE | (visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW)
+            flags
         );
     }
     if (slot->browser) {
@@ -1046,6 +1083,29 @@ void vesper_cef_set_zoom(uint64_t tab_id, double delta, int reset) {
         if (cur < -3.0) cur = -3.0;
         if (cur > 5.0) cur = 5.0;
         host->set_zoom_level(host, cur);
+        host->base.release(&host->base);
+    }
+}
+
+void vesper_cef_find(uint64_t tab_id, const char* text_utf8, int forward, int find_next) {
+    TabSlot* slot = find_slot(tab_id);
+    if (!slot || !slot->browser) return;
+    cef_browser_host_t* host = slot->browser->get_host(slot->browser);
+    if (host) {
+        cef_string_t q;
+        utf8_to_cef(text_utf8 ? text_utf8 : "", &q);
+        host->find(host, &q, forward ? 1 : 0, 0, find_next ? 1 : 0);
+        cef_string_clear(&q);
+        host->base.release(&host->base);
+    }
+}
+
+void vesper_cef_stop_find(uint64_t tab_id) {
+    TabSlot* slot = find_slot(tab_id);
+    if (!slot || !slot->browser) return;
+    cef_browser_host_t* host = slot->browser->get_host(slot->browser);
+    if (host) {
+        host->stop_finding(host, 1);
         host->base.release(&host->base);
     }
 }

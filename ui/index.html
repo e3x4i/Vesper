@@ -8,21 +8,22 @@
 <header id="caption">
 <button data-act="home" class="brand" title="Home"></button>
 <div id="strip"></div>
-<button data-act="add" title="New tab   Ctrl+T">&#xe710;</button><div id="drag"></div><span id="verpill">0.6.1</span>
+<button data-act="add" title="New tab   Ctrl+T">&#xe710;</button><div id="drag"></div><span id="incog" hidden>Incognito</span><span id="verpill">0.7.1</span>
 <button data-act="min" title="Minimize">&#xe921;</button><button data-act="max" title="Maximize"></button><button data-act="exit" title="Close">&#xe8bb;</button>
 </header>
 <nav>
 <button data-act="back" title="Back   Alt+Left">&#xe72b;</button><button data-act="forward" title="Forward   Alt+Right">&#xe72a;</button><button data-act="reload" title="Reload   F5"></button><button data-act="home" title="Home   Alt+Home">&#xe80f;</button>
-<div id="pill"><i>&#xe721;</i><input id="address" maxlength="8192" autocomplete="off" spellcheck="false" placeholder="Search or enter a web address"><button data-act="bookmark" title="Bookmark this page   Ctrl+D"></button></div>
+<div id="pill"><i>&#xe721;</i><div class="ac-wrap"><div class="ghost" id="addrGhost" aria-hidden="true"></div><input id="address" maxlength="8192" autocomplete="off" spellcheck="false" placeholder="Search or enter a web address"></div><button data-act="bookmark" title="Bookmark this page   Ctrl+D"></button></div>
 <button data-act="shield" title="Privacy &amp; Security">&#xe83d;</button><button data-act="downloads" title="Downloads   Ctrl+J">&#xe896;</button><button data-act="favorites" title="Bookmarks   Ctrl+Shift+O">&#xe728;</button><button data-act="history" title="History   Ctrl+H">&#xe81c;</button><button data-act="menu" title="Menu">&#xe700;</button>
 </nav>
+<div id="findbar" hidden><input id="findInput" placeholder="Find in page…" autocomplete="off" spellcheck="false"><span id="findCount">0 / 0</span><button id="findPrev" title="Previous   Shift+Enter">&#xe70e;</button><button id="findNext" title="Next   Enter">&#xe70d;</button><button id="findClose" title="Close   Esc">&#xe8bb;</button></div>
 </div>
 <main>
 <div id="start">
 <div id="scene"><img id="sky" alt=""><canvas id="motion"></canvas><div id="shade"></div></div>
 <div id="clock"><div></div><span></span></div>
 <div id="hero"><div id="wordmark"><span class="brand"></span>VESPER</div>
-<div id="band"><button data-act="engine" id="engine"></button><input id="query" maxlength="8192" autocomplete="off" spellcheck="false"><button id="submit" class="primary" title="Search">&#xe72a;</button></div>
+<div id="band"><button data-act="engine" id="engine"></button><div class="ac-wrap"><div class="ghost" id="queryGhost" aria-hidden="true"></div><input id="query" maxlength="8192" autocomplete="off" spellcheck="false"></div><button id="submit" class="primary" title="Search">&#xe72a;</button><div id="homeSuggest" class="suggest" hidden role="listbox"></div></div>
 <div id="quick"></div></div>
 <div id="bottom"><button id="pause"></button><span></span><button data-act="notes" title="Notes">&#xe70f;</button><button data-act="settings"><i>&#xe9e9;</i>Customize</button></div>
 </div>
@@ -32,10 +33,12 @@
 </div>
 <div id="mask" hidden>
 <section id="settings" hidden role="dialog" aria-label="Settings"><div class="head"><span class="brand"></span>Settings<button data-act="dismiss" title="Close   Esc">&#xe8bb;</button></div>
-<div id="columns"><aside><label><i>&#xe721;</i><input id="filter" placeholder="Search settings"></label><div id="sections"></div><small>Vesper CEF　0.6.1</small></aside><article><h2></h2><div id="options"></div></article></div>
+<div id="columns"><aside><label><i>&#xe721;</i><input id="filter" placeholder="Search settings"></label><div id="sections"></div><small>Vesper CEF　0.7.1</small></aside><article><h2></h2><div id="options"></div></article></div>
 </section>
 <section id="drawer" hidden role="dialog"><div class="head"><span id="heading"></span><button data-act="dismiss" title="Close   Esc">&#xe8bb;</button></div><div id="items"></div></section>
 <section id="menu" hidden role="menu" aria-label="Menu"></section>
+<section id="savecred" hidden role="dialog" aria-label="Save password"></section>
+<section id="omnibox" hidden role="listbox" aria-label="Suggestions"></section>
 </div>
 <div id="splash" aria-hidden="true"><div class="mark"><span class="brand"></span><b>VESPER</b></div></div>
 <script>/*SCRIPT*/</script></body></html>

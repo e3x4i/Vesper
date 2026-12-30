@@ -1,5 +1,23 @@
 # Vesper changelog
 
+## [0.7.1] - 2026-12-30
+
+### Added
+- **Smart Omnibox & Start-Page Search Suggestions**: Recent search queries and visited/bookmarked sites appear in both the top address bar (floating over live pages via native Win32 popup) and the start-page search box, with translucent inline autocomplete (`Tab` / `→` to complete, `↓` / `↑` to navigate, `Enter` to open, one-click delete).
+- **Password Autofill & Chrome-style Autosave Card**: Automatic top-right dropdown card prompts to save or update credentials on HTTPS/localhost logins (with editable username and local DPAPI encryption), plus one-click autofill from **Settings → Passwords**.
+- **Find in Page (`Ctrl+F`)**: Native CEF find bar with live match counter (`active / total`), next/previous navigation, and `Esc` dismiss.
+- **Incognito Window (`Ctrl+Shift+N`)**: Isolated temporary profile (`--incognito`) automatically deleted on exit, with green `Incognito` pill badge.
+- **Floating Native Popups (`WS_POPUP`)**: The Vesper menu (`☰`), Save Password card, and address bar suggestions float above the active tab with Windows 11 rounded corners & shadow without hiding or pausing active video/streams.
+- **Tab Drag & Drop Reordering**: Reorder tabs directly in the tab strip.
+- **Enhanced Downloads (`Ctrl+J`)**: Live progress bar, active green indicator dot on the toolbar button, and **Open** / **Show in folder** actions.
+- **Chrome & Edge Bookmarks Importer**: One-click import inside the Bookmarks panel.
+- **Background Update Check**: Silent WinHTTP check against GitHub Releases showing a green **Update available** item in the Vesper menu when a newer release exists.
+
+### Fixed
+- **Restored Active Tab Loading**: On restart, the last active tab now loads immediately on launch without needing to switch to another tab and back.
+- **Memory Saver in CEF 158**: Removed the redundant `!document.hidden` check in `eligible.js` (Rust already verifies `i != self.at` before and after probing), fixing background tab discarding (`189.5 MiB` after 20 tabs, `248.1 MiB` after 50 tabs).
+- **Zero-Flicker Overlays**: Added native `PrintWindow` + GDI+ page snapshots with `panel_ready` synchronization for full-screen Settings and side drawers.
+
 ## [0.6.1] - 2026-12-30
 
 ### Changed

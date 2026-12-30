@@ -36,9 +36,48 @@ nav button{width:36px;height:35px}
 #pill i.sec-ok{color:#69ceae}#pill i.sec-warn{color:#f3c65f}
 #pill:focus-within,#band:focus-within,aside label:focus-within{border-color:var(--accent)}
 #address,#query,#filter{flex:1;height:100%}#pill button.saved{color:var(--accent)}
+.ac-wrap{position:relative;flex:1;height:100%;display:flex;align-items:center;min-width:0;overflow:hidden}
+.ac-wrap input{position:relative;z-index:1;width:100%;height:100%;background:transparent}
+.ghost{position:absolute;inset:0;display:flex;align-items:center;pointer-events:none;white-space:pre;overflow:hidden;font:inherit;letter-spacing:inherit;z-index:0}
+.ghost .g-typed{color:transparent}
+.ghost .g-rest{color:var(--muted);opacity:.56}
+#band{position:relative}
+.suggest{position:absolute;left:0;right:0;top:calc(100% + 8px);z-index:6;border-radius:16px;background:color-mix(in srgb,var(--bg) 96%,var(--title));border:1px solid var(--line);box-shadow:0 18px 44px rgba(0,0,0,.46);padding:6px;display:flex;flex-direction:column;gap:2px;backdrop-filter:blur(18px)}
+.sitem{display:flex;align-items:center;gap:10px;width:100%;height:38px;padding:0 10px;border-radius:10px;font-size:13.5px;text-align:left;color:var(--text);cursor:pointer;transition:background .1s}
+.sitem:hover,.sitem.sel{background:color-mix(in srgb,var(--accent) 16%,var(--hover))}
+.sitem .sico{width:18px;height:18px;display:grid;place-items:center;color:var(--muted);flex:none}
+.sitem .sico svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.sitem.sel .sico{color:var(--accent)}
+.sitem .stxt{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sitem .stxt b{font-weight:650;color:var(--text)}
+.sitem .stxt em{font-style:normal;color:var(--muted);margin-left:8px;font-size:12px}
+.sitem .stag{font:600 10.5px 'Segoe UI';color:var(--muted);padding:2px 6px;border-radius:6px;background:var(--tile);flex:none}
+.sitem .sdel{width:24px;height:24px;border-radius:6px;font:10px 'Segoe MDL2 Assets';color:var(--muted);flex:none;opacity:0}
+.sitem:hover .sdel,.sitem.sel .sdel{opacity:.85}
+.sitem .sdel:hover{background:var(--hover);color:var(--text);opacity:1}
+#omnibox{width:100%;padding:6px;display:flex;flex-direction:column;gap:2px}
 main{position:relative;isolation:isolate;height:calc(100% - 80px);overflow:hidden}
-.full #topbar,.full header,.full nav{display:none!important}.full main{height:100%!important}
-#verpill{display:inline-flex;align-items:center;font:600 11px/1 'Segoe UI';color:var(--muted);padding:4px 8px;border-radius:7px;background:color-mix(in srgb,var(--tile),transparent 35%);border:1px solid color-mix(in srgb,var(--line),transparent 40%);margin-right:8px;letter-spacing:.3px;flex:none}
+body.finding main{height:calc(100% - 122px)}
+.full #topbar,.full header,.full nav,.full #findbar{display:none!important}.full main{height:100%!important}
+#verpill,#incog{display:inline-flex;align-items:center;font:600 11px/1 'Segoe UI';color:var(--muted);padding:4px 8px;border-radius:7px;background:color-mix(in srgb,var(--tile),transparent 35%);border:1px solid color-mix(in srgb,var(--line),transparent 40%);margin-right:8px;letter-spacing:.3px;flex:none}
+#incog{color:var(--ok);border-color:color-mix(in srgb,var(--ok),transparent 55%);background:color-mix(in srgb,var(--ok),transparent 86%)}
+#findbar{height:42px;display:flex;align-items:center;gap:6px;padding:0 12px;background:var(--title);border-bottom:1px solid color-mix(in srgb,var(--line),transparent 35%)}
+#findInput{flex:0 1 280px;height:28px;padding:0 10px;border-radius:7px;background:var(--bg);border:1px solid color-mix(in srgb,var(--line),transparent 25%);font-size:13px}
+#findInput:focus{border-color:var(--accent)}
+#findCount{font:500 12px Consolas,monospace;color:var(--muted);min-width:52px;text-align:center}
+#findbar button{width:28px;height:28px;border-radius:7px;font:12px 'Segoe MDL2 Assets';color:var(--muted)}
+#findbar button:hover{color:var(--text)}
+nav button[data-act=downloads]{position:relative}
+nav button[data-act=downloads].dl-active::after{content:"";position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.tab.drag-over{box-shadow:inset 2px 0 0 var(--accent)}
+.dl-card{background:var(--card);border:1px solid color-mix(in srgb,var(--line),transparent 30%);border-radius:13px;padding:11px 12px;margin-bottom:8px}
+.dl-card b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:3px}
+.dl-card small{display:block;margin:0 0 7px;font-size:11.5px;color:var(--muted)}
+.dl-bar{height:5px;border-radius:99px;background:var(--tile);overflow:hidden;margin-bottom:8px}
+.dl-bar div{height:100%;border-radius:99px;background:var(--ok);transition:width .2s}
+.dl-acts{display:flex;gap:6px}
+.dl-acts button{height:28px;padding:0 11px;border-radius:7px;background:var(--tile);font-size:12px;color:var(--text)}
+.mitem.upd{color:var(--ok);font-weight:600}.mitem.upd svg{color:var(--ok)}
 header{height:38px;padding:4px 0 0 8px;background:var(--title)}
 header button.brand{display:none}
 .tab{height:28px;border-radius:8px;font-size:12.5px;border:1px solid transparent}
@@ -93,7 +132,21 @@ body[data-pos="2"] #hero{left:70.5%;width:min(638px,59% - 60px)}
 #mask{position:fixed;inset:0;background:rgba(4,6,10,.52);display:flex;align-items:center;justify-content:center;z-index:3;backdrop-filter:blur(12px)}
 #mask.side{justify-content:flex-end;padding:16px;background:#0002;backdrop-filter:none}
 #mask.drop{justify-content:flex-end;align-items:flex-start;padding:86px 12px 12px;background:rgba(0,0,0,.18);backdrop-filter:none}
-#menu{width:284px;border-radius:16px;background:color-mix(in srgb,var(--bg) 94%,var(--title));border:1px solid var(--line);box-shadow:0 18px 48px rgba(0,0,0,.5);padding:6px;animation:menuDrop .14s cubic-bezier(.16,1,.3,1)}
+#menu,#savecred{width:284px;border-radius:16px;background:color-mix(in srgb,var(--bg) 94%,var(--title));border:1px solid var(--line);box-shadow:0 18px 48px rgba(0,0,0,.5);padding:6px;animation:menuDrop .14s cubic-bezier(.16,1,.3,1)}
+#savecred{width:332px;padding:16px 18px 16px}
+.sc-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.sc-ico{width:34px;height:34px;border-radius:10px;background:color-mix(in srgb,var(--ok) 16%,var(--tile));border:1px solid color-mix(in srgb,var(--ok) 35%,transparent);color:var(--ok);display:grid;place-items:center;flex:none}
+.sc-ico svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.sc-head b{font-size:15px;font-weight:650;display:block}
+.sc-head small{display:block;margin:0;font-size:12px;color:var(--muted)}
+.sc-head button{margin-left:auto;width:28px;height:28px;border-radius:8px;font:12px 'Segoe MDL2 Assets';color:var(--muted)}
+.sc-field{margin-bottom:10px}
+.sc-field label{display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px}
+.sc-field input{width:100%;height:34px;padding:0 10px;border-radius:9px;background:var(--card);border:1px solid var(--line);font-size:13px}
+.sc-field input:focus{border-color:var(--accent)}
+.sc-note{font-size:11.5px;color:var(--muted);margin:0 0 14px}
+.sc-acts{display:flex;gap:8px}
+.sc-acts button{flex:1;height:36px;border-radius:10px;font-size:13px;font-weight:600}
 @keyframes menuDrop{from{opacity:0;transform:translateY(-6px) scale(.97)}to{opacity:1;transform:none}}
 .mhead{display:flex;align-items:center;gap:9px;padding:8px 8px 10px 11px;border-bottom:1px solid color-mix(in srgb,var(--line),transparent 40%);margin-bottom:5px}
 .mhead svg{width:17px;height:17px;color:var(--accent);flex:none}
@@ -195,6 +248,10 @@ h2{font-size:24px;font-weight:650;letter-spacing:-.4px;margin:0 0 4px}
 .hk-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 22px}
 .hk-grid .row{border-top:none;border-bottom:1px solid color-mix(in srgb,var(--line),transparent 45%)}
 .hk-grid .row:nth-last-child(-n+2){border-bottom:none}
+body.popup-mode{background:color-mix(in srgb,var(--bg) 94%,var(--title))}
+body.popup-mode #frame,body.popup-mode #splash{display:none!important}
+body.popup-mode #mask{position:fixed;inset:0;padding:0;background:transparent;backdrop-filter:none;display:block}
+body.popup-mode #menu,body.popup-mode #savecred,body.popup-mode #omnibox{width:100%;border:none;border-radius:0;box-shadow:none;animation:none}
 p,small,kbd{color:var(--muted);font:13px/1.5 'Segoe UI';margin:7px 0}
 kbd{padding:4px 9px;background:var(--bg);border-radius:6px}
 #drawer{width:min(383px,90%);height:100%;border-radius:18px;animation-name:slide}

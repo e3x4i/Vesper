@@ -2,7 +2,7 @@
 // Fail closed for inaccessible frames, active media, editable regions or errors.
 (() => {
  try {
-   if(!document.hidden || document.readyState !== 'complete' || window.opener || window.onbeforeunload) return null;
+   if(document.readyState !== 'complete' || window.opener || window.onbeforeunload) return null;
    if(window.Notification && Notification.permission==='granted') return null;
    let budget=30000;
    function unsafe(root) {

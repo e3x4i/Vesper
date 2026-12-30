@@ -10,7 +10,7 @@ use windows_sys::{
     w,
     Win32::{
         Foundation::*,
-        Graphics::{Dwm::*, Gdi::*},
+        Graphics::{Dwm::*, Gdi::*, GdiPlus::*},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::MARGINS,
@@ -54,6 +54,95 @@ pub unsafe fn pick_image(owner: HWND) -> Option<PathBuf> {
     } else {
         None
     }
+}
+
+pub unsafe fn capture_page_jpg(hwnd: HWND, top: i32, out_path: &std::path::Path) -> bool {
+    use std::sync::OnceLock;
+    static GDIPLUS: OnceLock<bool> = OnceLock::new();
+    let gp_ok = *GDIPLUS.get_or_init(|| {
+        let mut token = 0usize;
+        let input = GdiplusStartupInput {
+            GdiplusVersion: 1,
+            DebugEventCallback: 0,
+            SuppressBackgroundThread: 0,
+            SuppressExternalCodecs: 0,
+        };
+        GdiplusStartup(&mut token, &input, null_mut()) == 0
+    });
+    if !gp_ok {
+        return false;
+    }
+
+    let mut rc = RECT::default();
+    if GetClientRect(hwnd, &mut rc) == 0 {
+        return false;
+    }
+    let w = rc.right - rc.left;
+    let h = rc.bottom - rc.top;
+    let page_h = h - top;
+    if w <= 0 || page_h <= 0 {
+        return false;
+    }
+
+    let screen_dc = GetDC(null_mut());
+    if screen_dc.is_null() {
+        return false;
+    }
+    let full_dc = CreateCompatibleDC(screen_dc);
+    let full_bmp = CreateCompatibleBitmap(screen_dc, w, h);
+    let crop_dc = CreateCompatibleDC(screen_dc);
+    let crop_bmp = CreateCompatibleBitmap(screen_dc, w, page_h);
+    if full_dc.is_null() || full_bmp.is_null() || crop_dc.is_null() || crop_bmp.is_null() {
+        if !full_bmp.is_null() { DeleteObject(full_bmp as _); }
+        if !crop_bmp.is_null() { DeleteObject(crop_bmp as _); }
+        if !full_dc.is_null() { DeleteDC(full_dc); }
+        if !crop_dc.is_null() { DeleteDC(crop_dc); }
+        ReleaseDC(null_mut(), screen_dc);
+        return false;
+    }
+
+    let old_full = SelectObject(full_dc, full_bmp as _);
+    #[link(name = "user32")]
+    extern "system" {
+        fn PrintWindow(hwnd: HWND, hdcblt: HDC, nflags: u32) -> i32;
+    }
+    let mut captured = PrintWindow(hwnd, full_dc, PW_RENDERFULLCONTENT) != 0;
+    if !captured {
+        let mut pt = POINT { x: 0, y: 0 };
+        if ClientToScreen(hwnd, &mut pt) != 0 {
+            captured = BitBlt(full_dc, 0, 0, w, h, screen_dc, pt.x, pt.y, SRCCOPY) != 0;
+        }
+    }
+
+    let mut saved = false;
+    if captured {
+        let old_crop = SelectObject(crop_dc, crop_bmp as _);
+        let blt = BitBlt(crop_dc, 0, 0, w, page_h, full_dc, 0, top, SRCCOPY) != 0;
+        SelectObject(crop_dc, old_crop);
+        if blt {
+            let mut gp_bmp: *mut GpBitmap = null_mut();
+            if GdipCreateBitmapFromHBITMAP(crop_bmp, null_mut(), &mut gp_bmp) == 0 && !gp_bmp.is_null() {
+                // Built-in Windows GDI+ image/jpeg encoder CLSID
+                let jpeg_clsid = windows_sys::core::GUID {
+                    data1: 0x557cf401,
+                    data2: 0x1a04,
+                    data3: 0x11d3,
+                    data4: [0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e],
+                };
+                let wpath = wide(&out_path.to_string_lossy());
+                saved = GdipSaveImageToFile(gp_bmp as *mut GpImage, wpath.as_ptr(), &jpeg_clsid, null()) == 0;
+                GdipDisposeImage(gp_bmp as *mut GpImage);
+            }
+        }
+    }
+
+    SelectObject(full_dc, old_full);
+    DeleteObject(full_bmp as _);
+    DeleteObject(crop_bmp as _);
+    DeleteDC(full_dc);
+    DeleteDC(crop_dc);
+    ReleaseDC(null_mut(), screen_dc);
+    saved
 }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
@@ -116,6 +205,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             );
             send(Event::Layout);
         }
+        WM_MOVE => send(Event::PopupBlur),
         WM_SIZE => send(Event::Layout),
         WM_TIMER => send(Event::Timer(w)),
         WM_CLOSE => {
@@ -349,4 +439,208 @@ impl Window {
             );
         }
     }
+}
+
+unsafe extern "system" fn popup_proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
+    match m {
+        WM_ACTIVATE if (w & 0xFFFF) == 0 => {
+            send(Event::PopupBlur);
+            return 0;
+        }
+        WM_ERASEBKGND => return 1,
+        _ => {}
+    }
+    DefWindowProcW(h, m, w, l)
+}
+
+pub struct PopupWin {
+    pub h: HWND,
+}
+
+impl PopupWin {
+    pub unsafe fn new(owner: HWND) -> Self {
+        let inst = GetModuleHandleW(null());
+        let cls = w!("VesperPopup");
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(popup_proc),
+            hInstance: inst,
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            lpszClassName: cls,
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+        let h = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            cls,
+            w!(""),
+            WS_POPUP | WS_CLIPCHILDREN,
+            -2000,
+            -2000,
+            332,
+            520,
+            owner,
+            null_mut(),
+            inst,
+            null(),
+        );
+        if !h.is_null() {
+            let dark: i32 = 1;
+            let _ = DwmSetWindowAttribute(
+                h,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                &dark as *const _ as _,
+                4,
+            );
+            // DWMWCP_ROUND = 2 (Windows 11 native rounded corners + shadow)
+            let round: i32 = 2;
+            let _ = DwmSetWindowAttribute(h, 33, &round as *const _ as _, 4);
+        }
+        Self { h }
+    }
+
+    pub unsafe fn show_at(&self, x: i32, y: i32, w: i32, h: i32) {
+        if self.h.is_null() {
+            return;
+        }
+        SetWindowPos(
+            self.h,
+            HWND_TOP,
+            x,
+            y,
+            w.max(1),
+            h.max(1),
+            SWP_SHOWWINDOW,
+        );
+        SetForegroundWindow(self.h);
+    }
+
+    pub unsafe fn show_noactivate(&self, x: i32, y: i32, w: i32, h: i32) {
+        if self.h.is_null() {
+            return;
+        }
+        SetWindowPos(
+            self.h,
+            HWND_TOP,
+            x,
+            y,
+            w.max(1),
+            h.max(1),
+            SWP_SHOWWINDOW | SWP_NOACTIVATE,
+        );
+    }
+
+    pub unsafe fn resize_at(&self, x: i32, y: i32, w: i32, h: i32) {
+        if self.h.is_null() {
+            return;
+        }
+        SetWindowPos(
+            self.h,
+            HWND_TOP,
+            x,
+            y,
+            w.max(1),
+            h.max(1),
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+
+    pub unsafe fn hide(&self) {
+        if !self.h.is_null() {
+            ShowWindow(self.h, SW_HIDE);
+        }
+    }
+}
+
+static CRASH_LOG_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+static TRACE_RING: std::sync::Mutex<std::collections::VecDeque<String>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+pub fn trace_event(msg: &str) {
+    if let std::result::Result::Ok(mut q) = TRACE_RING.lock() {
+        if q.len() >= 24 {
+            q.pop_front();
+        }
+        q.push_back(msg.to_string());
+    }
+}
+
+#[repr(C)]
+struct ExceptionRecordMini {
+    exception_code: u32,
+    exception_flags: u32,
+    exception_record: *mut core::ffi::c_void,
+    exception_address: *mut core::ffi::c_void,
+}
+
+#[repr(C)]
+struct ExceptionPointersMini {
+    exception_record: *mut ExceptionRecordMini,
+    context_record: *mut core::ffi::c_void,
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn AddVectoredExceptionHandler(
+        first: u32,
+        handler: unsafe extern "system" fn(*mut ExceptionPointersMini) -> i32,
+    ) -> *mut core::ffi::c_void;
+    fn RtlCaptureStackBackTrace(
+        frames_to_skip: u32,
+        frames_to_capture: u32,
+        back_trace: *mut *mut core::ffi::c_void,
+        back_trace_hash: *mut u32,
+    ) -> u16;
+    fn GetModuleHandleExW(flags: u32, name: *const u16, module: *mut *mut core::ffi::c_void) -> i32;
+    fn GetModuleFileNameW(module: *mut core::ffi::c_void, buf: *mut u16, size: u32) -> u32;
+    fn GetCurrentThreadId() -> u32;
+}
+
+unsafe extern "system" fn crash_veh(ep: *mut ExceptionPointersMini) -> i32 {
+    if ep.is_null() || (*ep).exception_record.is_null() {
+        return 0;
+    }
+    let rec = &*(*ep).exception_record;
+    let code = rec.exception_code;
+    if code != 0x8000_0003 && code != 0xC000_0005 && code != 0xC000_0409 && code != 0xC000_001D {
+        return 0;
+    }
+    let Some(path) = CRASH_LOG_PATH.get() else {
+        return 0;
+    };
+    let mut out = format!(
+        "CRASH code=0x{code:08X} addr={:?} tid={}\n",
+        rec.exception_address,
+        GetCurrentThreadId()
+    );
+    let mut frames = [null_mut(); 28];
+    let n = RtlCaptureStackBackTrace(0, frames.len() as u32, frames.as_mut_ptr(), null_mut()) as usize;
+    for (idx, &addr) in frames[..n].iter().enumerate() {
+        let mut hmod: *mut core::ffi::c_void = null_mut();
+        if GetModuleHandleExW(6, addr as *const u16, &mut hmod) != 0 && !hmod.is_null() {
+            let mut name_buf = [0u16; 260];
+            let len = GetModuleFileNameW(hmod, name_buf.as_mut_ptr(), name_buf.len() as u32) as usize;
+            let full = String::from_utf16_lossy(&name_buf[..len]);
+            let base = full.rsplit('\\').next().unwrap_or(&full);
+            let rva = (addr as usize).saturating_sub(hmod as usize);
+            out.push_str(&format!("  #{idx:02} {base}+0x{rva:X}\n"));
+        } else {
+            out.push_str(&format!("  #{idx:02} {addr:?}\n"));
+        }
+    }
+    if let std::result::Result::Ok(q) = TRACE_RING.try_lock() {
+        out.push_str("Recent events:\n");
+        for line in q.iter() {
+            out.push_str("  - ");
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    let _ = std::fs::write(path, out);
+    0 // EXCEPTION_CONTINUE_SEARCH
+}
+
+pub unsafe fn install_crash_logger(path: PathBuf) {
+    let _ = CRASH_LOG_PATH.set(path);
+    AddVectoredExceptionHandler(1, crash_veh);
 }
