@@ -9,12 +9,15 @@
 #include "include/capi/cef_app_capi.h"
 #include "include/capi/cef_browser_capi.h"
 #include "include/capi/cef_client_capi.h"
+#include "include/capi/cef_context_menu_handler_capi.h"
+#include "include/capi/cef_cookie_capi.h"
 #include "include/capi/cef_display_handler_capi.h"
 #include "include/capi/cef_download_handler_capi.h"
 #include "include/capi/cef_find_handler_capi.h"
 #include "include/capi/cef_keyboard_handler_capi.h"
 #include "include/capi/cef_life_span_handler_capi.h"
 #include "include/capi/cef_load_handler_capi.h"
+#include "include/capi/cef_menu_model_capi.h"
 #include "include/capi/cef_permission_handler_capi.h"
 #include "include/capi/cef_request_capi.h"
 #include "include/capi/cef_request_handler_capi.h"
@@ -283,6 +286,7 @@ typedef struct TabClient {
     cef_resource_request_handler_t res_req;
     cef_download_handler_t download;
     cef_find_handler_t find;
+    cef_context_menu_handler_t ctx_menu;
     cef_permission_handler_t perm;
     cef_keyboard_handler_t keyboard;
     volatile LONG refs;
@@ -322,6 +326,7 @@ DEF_SUB_RC(req, req)
 DEF_SUB_RC(res, res_req)
 DEF_SUB_RC(dl, download)
 DEF_SUB_RC(fnd, find)
+DEF_SUB_RC(cm, ctx_menu)
 DEF_SUB_RC(pm, perm)
 DEF_SUB_RC(kb, keyboard)
 
@@ -746,6 +751,138 @@ static void CEF_CALLBACK on_find_result(
     if (browser) browser->base.release(&browser->base);
 }
 
+// Context menu (Right-click on web pages)
+#define VSP_MENU_LINK_TAB    (MENU_ID_USER_FIRST + 1)
+#define VSP_MENU_LINK_INCOG  (MENU_ID_USER_FIRST + 2)
+#define VSP_MENU_LINK_COPY   (MENU_ID_USER_FIRST + 3)
+#define VSP_MENU_IMG_TAB     (MENU_ID_USER_FIRST + 4)
+#define VSP_MENU_IMG_SAVE    (MENU_ID_USER_FIRST + 5)
+#define VSP_MENU_IMG_COPY    (MENU_ID_USER_FIRST + 6)
+#define VSP_MENU_SEARCH_SEL  (MENU_ID_USER_FIRST + 7)
+
+static void CEF_CALLBACK on_before_context_menu(
+    cef_context_menu_handler_t* self,
+    cef_browser_t* browser,
+    cef_frame_t* frame,
+    cef_context_menu_params_t* params,
+    cef_menu_model_t* model
+) {
+    TabClient* c = SUB_TO_CLIENT(self, ctx_menu);
+    if (!c->is_shell && params && model) {
+        char* link = cef_userfree_to_utf8(params->get_link_url(params));
+        char* src = cef_userfree_to_utf8(params->get_source_url(params));
+        char* sel = cef_userfree_to_utf8(params->get_selection_text(params));
+        int media_type = params->get_media_type(params);
+        int pos = 0;
+
+        if (link && link[0]) {
+            cef_string_t l1, l2, l3;
+            utf8_to_cef("Open link in new tab", &l1);
+            utf8_to_cef("Open link in Incognito window", &l2);
+            utf8_to_cef("Copy link address", &l3);
+            model->insert_item_at(model, pos++, VSP_MENU_LINK_TAB, &l1);
+            model->insert_item_at(model, pos++, VSP_MENU_LINK_INCOG, &l2);
+            model->insert_item_at(model, pos++, VSP_MENU_LINK_COPY, &l3);
+            model->insert_separator_at(model, pos++);
+            cef_string_clear(&l1); cef_string_clear(&l2); cef_string_clear(&l3);
+        }
+        if (media_type == CM_MEDIATYPE_IMAGE && src && src[0]) {
+            cef_string_t i1, i2, i3;
+            utf8_to_cef("Open image in new tab", &i1);
+            utf8_to_cef("Save image as...", &i2);
+            utf8_to_cef("Copy image address", &i3);
+            model->insert_item_at(model, pos++, VSP_MENU_IMG_TAB, &i1);
+            model->insert_item_at(model, pos++, VSP_MENU_IMG_SAVE, &i2);
+            model->insert_item_at(model, pos++, VSP_MENU_IMG_COPY, &i3);
+            model->insert_separator_at(model, pos++);
+            cef_string_clear(&i1); cef_string_clear(&i2); cef_string_clear(&i3);
+        }
+        if (sel && sel[0]) {
+            char label[128];
+            char short_sel[44];
+            size_t slen = strlen(sel);
+            size_t copy_n = slen > 36 ? 36 : slen;
+            memcpy(short_sel, sel, copy_n);
+            short_sel[copy_n] = 0;
+            for (size_t k = 0; k < copy_n; k++) {
+                if (short_sel[k] == '\r' || short_sel[k] == '\n' || short_sel[k] == '\t') short_sel[k] = ' ';
+            }
+            snprintf(label, sizeof(label), "Search web for \"%s%s\"", short_sel, slen > 36 ? "..." : "");
+            cef_string_t s1;
+            utf8_to_cef(label, &s1);
+            model->insert_item_at(model, pos++, VSP_MENU_SEARCH_SEL, &s1);
+            model->insert_separator_at(model, pos++);
+            cef_string_clear(&s1);
+        }
+        free(link); free(src); free(sel);
+    }
+    if (model) model->base.release(&model->base);
+    if (params) params->base.release(&params->base);
+    if (frame) frame->base.release(&frame->base);
+    if (browser) browser->base.release(&browser->base);
+}
+
+static int CEF_CALLBACK on_context_menu_command(
+    cef_context_menu_handler_t* self,
+    cef_browser_t* browser,
+    cef_frame_t* frame,
+    cef_context_menu_params_t* params,
+    int command_id,
+    cef_event_flags_t event_flags
+) {
+    (void)event_flags;
+    TabClient* c = SUB_TO_CLIENT(self, ctx_menu);
+    int handled = 0;
+    if (!c->is_shell && params) {
+        if (command_id == VSP_MENU_LINK_TAB || command_id == VSP_MENU_LINK_INCOG || command_id == VSP_MENU_LINK_COPY) {
+            char* link = cef_userfree_to_utf8(params->get_link_url(params));
+            if (link && link[0] && g_cb) {
+                const char* pfx = (command_id == VSP_MENU_LINK_TAB) ? "tab|" : (command_id == VSP_MENU_LINK_INCOG) ? "incog|" : "copy|";
+                size_t n = strlen(pfx) + strlen(link) + 1;
+                char* msg = (char*)malloc(n);
+                if (msg) { snprintf(msg, n, "%s%s", pfx, link); g_cb(c->tab_id, 14, msg); free(msg); }
+                handled = 1;
+            }
+            free(link);
+        } else if (command_id == VSP_MENU_IMG_TAB || command_id == VSP_MENU_IMG_COPY || command_id == VSP_MENU_IMG_SAVE) {
+            char* src = cef_userfree_to_utf8(params->get_source_url(params));
+            if (src && src[0]) {
+                if (command_id == VSP_MENU_IMG_SAVE && browser) {
+                    cef_browser_host_t* host = browser->get_host(browser);
+                    if (host) {
+                        cef_string_t cs;
+                        utf8_to_cef(src, &cs);
+                        host->start_download(host, &cs);
+                        cef_string_clear(&cs);
+                        host->base.release(&host->base);
+                    }
+                    handled = 1;
+                } else if (g_cb) {
+                    const char* pfx = (command_id == VSP_MENU_IMG_TAB) ? "tab|" : "copy|";
+                    size_t n = strlen(pfx) + strlen(src) + 1;
+                    char* msg = (char*)malloc(n);
+                    if (msg) { snprintf(msg, n, "%s%s", pfx, src); g_cb(c->tab_id, 14, msg); free(msg); }
+                    handled = 1;
+                }
+            }
+            free(src);
+        } else if (command_id == VSP_MENU_SEARCH_SEL) {
+            char* sel = cef_userfree_to_utf8(params->get_selection_text(params));
+            if (sel && sel[0] && g_cb) {
+                size_t n = 7 + strlen(sel) + 1;
+                char* msg = (char*)malloc(n);
+                if (msg) { snprintf(msg, n, "search|%s", sel); g_cb(c->tab_id, 14, msg); free(msg); }
+                handled = 1;
+            }
+            free(sel);
+        }
+    }
+    if (params) params->base.release(&params->base);
+    if (frame) frame->base.release(&frame->base);
+    if (browser) browser->base.release(&browser->base);
+    return handled;
+}
+
 // Permissions
 static int CEF_CALLBACK on_request_media_access(
     cef_permission_handler_t* self,
@@ -808,6 +945,7 @@ static cef_load_handler_t* CEF_CALLBACK get_load(cef_client_t* s) { TabClient* c
 static cef_request_handler_t* CEF_CALLBACK get_req(cef_client_t* s) { TabClient* c = (TabClient*)s; rc_add_ref(&c->client.base); return &c->req; }
 static cef_download_handler_t* CEF_CALLBACK get_dl(cef_client_t* s) { TabClient* c = (TabClient*)s; rc_add_ref(&c->client.base); return &c->download; }
 static cef_find_handler_t* CEF_CALLBACK get_fnd(cef_client_t* s) { TabClient* c = (TabClient*)s; rc_add_ref(&c->client.base); return &c->find; }
+static cef_context_menu_handler_t* CEF_CALLBACK get_cm(cef_client_t* s) { TabClient* c = (TabClient*)s; rc_add_ref(&c->client.base); return &c->ctx_menu; }
 static cef_permission_handler_t* CEF_CALLBACK get_pm(cef_client_t* s) { TabClient* c = (TabClient*)s; rc_add_ref(&c->client.base); return &c->perm; }
 static cef_keyboard_handler_t* CEF_CALLBACK get_kb(cef_client_t* s) { TabClient* c = (TabClient*)s; rc_add_ref(&c->client.base); return &c->keyboard; }
 
@@ -831,6 +969,7 @@ static TabClient* create_tab_client(uint64_t tab_id, int is_shell) {
     if (!is_shell) {
         c->client.get_download_handler = get_dl;
         c->client.get_find_handler = get_fnd;
+        c->client.get_context_menu_handler = get_cm;
         c->client.get_permission_handler = get_pm;
     }
 
@@ -883,6 +1022,12 @@ static TabClient* create_tab_client(uint64_t tab_id, int is_shell) {
     c->find.base.add_ref = fnd_add_ref; c->find.base.release = fnd_release;
     c->find.base.has_one_ref = fnd_one; c->find.base.has_at_least_one_ref = fnd_any;
     c->find.on_find_result = on_find_result;
+
+    c->ctx_menu.base.size = sizeof(cef_context_menu_handler_t);
+    c->ctx_menu.base.add_ref = cm_add_ref; c->ctx_menu.base.release = cm_release;
+    c->ctx_menu.base.has_one_ref = cm_one; c->ctx_menu.base.has_at_least_one_ref = cm_any;
+    c->ctx_menu.on_before_context_menu = on_before_context_menu;
+    c->ctx_menu.on_context_menu_command = on_context_menu_command;
 
     c->perm.base.size = sizeof(cef_permission_handler_t);
     c->perm.base.add_ref = pm_add_ref; c->perm.base.release = pm_release;
@@ -1107,6 +1252,14 @@ void vesper_cef_stop_find(uint64_t tab_id) {
     if (host) {
         host->stop_finding(host, 1);
         host->base.release(&host->base);
+    }
+}
+
+void vesper_cef_clear_cookies(void) {
+    cef_cookie_manager_t* mgr = cef_cookie_manager_get_global_manager(NULL);
+    if (mgr) {
+        mgr->delete_cookies(mgr, NULL, NULL, NULL);
+        mgr->base.release(&mgr->base);
     }
 }
 

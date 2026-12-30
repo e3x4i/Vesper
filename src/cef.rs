@@ -48,6 +48,7 @@ extern "C" {
     pub fn vesper_cef_set_zoom(tab_id: u64, delta: f64, reset: c_int);
     pub fn vesper_cef_find(tab_id: u64, text_utf8: *const c_char, forward: c_int, find_next: c_int);
     pub fn vesper_cef_stop_find(tab_id: u64);
+    pub fn vesper_cef_clear_cookies();
     pub fn vesper_cef_open_count() -> c_int;
     pub fn vesper_cef_close_all();
     pub fn vesper_cef_do_work();

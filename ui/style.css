@@ -57,8 +57,21 @@ nav button{width:36px;height:35px}
 .sitem .sdel:hover{background:var(--hover);color:var(--text);opacity:1}
 #omnibox{width:100%;padding:6px;display:flex;flex-direction:column;gap:2px}
 main{position:relative;isolation:isolate;height:calc(100% - 80px);overflow:hidden}
+body.bm-on main{height:calc(100% - 110px)}
 body.finding main{height:calc(100% - 122px)}
-.full #topbar,.full header,.full nav,.full #findbar{display:none!important}.full main{height:100%!important}
+body.bm-on.finding main{height:calc(100% - 152px)}
+.full #topbar,.full header,.full nav,.full #bmbar,.full #findbar{display:none!important}.full main{height:100%!important}
+#bmbar{height:30px;display:flex;align-items:center;gap:4px;padding:0 10px;background:var(--title);border-bottom:1px solid color-mix(in srgb,var(--line),transparent 40%);overflow-x:auto;scrollbar-width:none}
+#bmbar button{height:24px;padding:0 9px;border-radius:7px;font-size:12px;color:var(--muted);gap:6px;max-width:170px}
+#bmbar button:hover{background:var(--hover);color:var(--text)}
+#bmbar button span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#bmbar button i{font-size:12px;flex:none}
+.tab-audio{width:22px;height:22px;border-radius:6px;font:12px 'Segoe MDL2 Assets';color:var(--ok);flex:none;margin-right:-2px}
+.tab-audio.muted{color:var(--danger)}
+.tab-audio:hover{background:var(--hover)}
+.clr-list{display:grid;gap:8px;margin-bottom:12px}
+.clr-item{display:flex;align-items:center;gap:10px;font-size:13.5px;cursor:pointer}
+.clr-item input{width:16px;height:16px;accent-color:var(--accent)}
 #verpill,#incog{display:inline-flex;align-items:center;font:600 11px/1 'Segoe UI';color:var(--muted);padding:4px 8px;border-radius:7px;background:color-mix(in srgb,var(--tile),transparent 35%);border:1px solid color-mix(in srgb,var(--line),transparent 40%);margin-right:8px;letter-spacing:.3px;flex:none}
 #incog{color:var(--ok);border-color:color-mix(in srgb,var(--ok),transparent 55%);background:color-mix(in srgb,var(--ok),transparent 86%)}
 #findbar{height:42px;display:flex;align-items:center;gap:6px;padding:0 12px;background:var(--title);border-bottom:1px solid color-mix(in srgb,var(--line),transparent 35%)}

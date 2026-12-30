@@ -212,6 +212,24 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             send(Event::CloseRequest);
             return 0;
         }
+        WM_COPYDATA => {
+            #[repr(C)]
+            struct CopyData {
+                dw_data: usize,
+                cb_data: u32,
+                lp_data: *const u8,
+            }
+            if l != 0 {
+                let cd = &*(l as *const CopyData);
+                if cd.dw_data == 0x5653_5055 && cd.cb_data > 0 && cd.cb_data <= 8192 && !cd.lp_data.is_null() {
+                    let slice = std::slice::from_raw_parts(cd.lp_data, cd.cb_data as usize);
+                    if let std::result::Result::Ok(url) = std::str::from_utf8(slice) {
+                        send(Event::OpenUrl(url.to_string()));
+                    }
+                }
+            }
+            return 1;
+        }
         x if x == WM_APP + 1 => {
             crate::drain_events();
             return 0;
@@ -643,4 +661,96 @@ unsafe extern "system" fn crash_veh(ep: *mut ExceptionPointersMini) -> i32 {
 pub unsafe fn install_crash_logger(path: PathBuf) {
     let _ = CRASH_LOG_PATH.set(path);
     AddVectoredExceptionHandler(1, crash_veh);
+}
+
+pub unsafe fn send_url_to_existing(hwnd: HWND, url: &str) {
+    #[repr(C)]
+    struct CopyData {
+        dw_data: usize,
+        cb_data: u32,
+        lp_data: *const u8,
+    }
+    let bytes = url.as_bytes();
+    let cd = CopyData {
+        dw_data: 0x5653_5055,
+        cb_data: bytes.len().min(8192) as u32,
+        lp_data: bytes.as_ptr(),
+    };
+    SendMessageW(hwnd, WM_COPYDATA, 0, &cd as *const CopyData as isize);
+}
+
+pub unsafe fn copy_to_clipboard(hwnd: HWND, text: &str) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn OpenClipboard(h: HWND) -> i32;
+        fn EmptyClipboard() -> i32;
+        fn SetClipboardData(fmt: u32, hmem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+        fn CloseClipboard() -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut core::ffi::c_void;
+        fn GlobalLock(hmem: *mut core::ffi::c_void) -> *mut u16;
+        fn GlobalUnlock(hmem: *mut core::ffi::c_void) -> i32;
+    }
+    let w = wide(text);
+    if OpenClipboard(hwnd) == 0 {
+        return;
+    }
+    EmptyClipboard();
+    let hmem = GlobalAlloc(0x0002, w.len() * 2); // GMEM_MOVEABLE
+    if !hmem.is_null() {
+        let ptr = GlobalLock(hmem);
+        if !ptr.is_null() {
+            std::ptr::copy_nonoverlapping(w.as_ptr(), ptr, w.len());
+            GlobalUnlock(hmem);
+            SetClipboardData(13, hmem); // CF_UNICODETEXT
+        }
+    }
+    CloseClipboard();
+}
+
+pub unsafe fn register_default_browser() {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let std::result::Result::Ok(exe) = std::env::current_exe() else { return };
+    let exe_s = exe.to_string_lossy().to_string();
+    let cmd_val = format!("\"{exe_s}\" \"%1\"");
+    let icon_val = format!("{exe_s},0");
+    let ops: &[(&str, &str, &str)] = &[
+        (r"HKCU\Software\Classes\VesperURL", "", "Vesper HTML Document"),
+        (r"HKCU\Software\Classes\VesperURL", "URL Protocol", ""),
+        (r"HKCU\Software\Classes\VesperURL\DefaultIcon", "", &icon_val),
+        (r"HKCU\Software\Classes\VesperURL\shell\open\command", "", &cmd_val),
+        (r"HKCU\Software\Clients\StartMenuInternet\Vesper", "", "Vesper"),
+        (r"HKCU\Software\Clients\StartMenuInternet\Vesper\DefaultIcon", "", &icon_val),
+        (r"HKCU\Software\Clients\StartMenuInternet\Vesper\shell\open\command", "", &cmd_val),
+        (r"HKCU\Software\Clients\StartMenuInternet\Vesper\Capabilities", "ApplicationName", "Vesper"),
+        (r"HKCU\Software\Clients\StartMenuInternet\Vesper\Capabilities", "ApplicationDescription", "Vesper Web Browser"),
+        (r"HKCU\Software\Clients\StartMenuInternet\Vesper\Capabilities\URLAssociations", "http", "VesperURL"),
+        (r"HKCU\Software\Clients\StartMenuInternet\Vesper\Capabilities\URLAssociations", "https", "VesperURL"),
+        (r"HKCU\Software\RegisteredApplications", "Vesper", r"Software\Clients\StartMenuInternet\Vesper\Capabilities"),
+    ];
+    for (key, name, val) in ops {
+        let mut c = std::process::Command::new("reg.exe");
+        c.creation_flags(CREATE_NO_WINDOW).args(["add", key]);
+        if name.is_empty() {
+            c.arg("/ve");
+        } else {
+            c.args(["/v", name]);
+        }
+        let _ = c.args(["/t", "REG_SZ", "/d", val, "/f"]).status();
+    }
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: HWND,
+            op: *const u16,
+            file: *const u16,
+            params: *const u16,
+            dir: *const u16,
+            show: i32,
+        ) -> isize;
+    }
+    ShellExecuteW(null_mut(), w!("open"), w!("ms-settings:defaultapps"), null(), null(), 1);
 }

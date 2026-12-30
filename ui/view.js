@@ -96,11 +96,26 @@ function drawTabs(){
    x.title=t.title+(t.discarded?' · Memory saved':'');
    const rawIc=icons.get(t.id);
    const icSrc=rawIc?(rawIc.startsWith('http')||rawIc.startsWith('data:')?rawIc:`data:image/png;base64,${rawIc}`):'';
-   const icon=t.failed?glyph('e7ba'):t.loading?'<i class="spin">&#xe895;</i>':t.asleep?glyph('e708'):t.mute?glyph('e74f'):t.audio?glyph('e767'):t.title==='New tab'?logo:icSrc?`<img alt="" src="${esc(icSrc)}">`:glyph('e774');
-   let html=icon+`<span>${esc(t.title)}</span>`+(t.pinned?'':`<button title="Close tab">&#xe711;</button>`);
+   const icon=t.failed?glyph('e7ba'):t.loading?'<i class="spin">&#xe895;</i>':t.asleep?glyph('e708'):t.title==='New tab'?logo:icSrc?`<img alt="" src="${esc(icSrc)}">`:glyph('e774');
+   const aud=(t.audio||t.mute)&&!t.pinned?`<button class="tab-audio${t.mute?' muted':''}" data-mute="${t.id}" title="${t.mute?'Unmute tab':'Mute tab'}">${t.mute?'&#xe74f;':'&#xe767;'}</button>`:'';
+   let html=icon+`<span>${esc(t.title)}</span>`+aud+(t.pinned?'':`<button title="Close tab">&#xe711;</button>`);
    if(x.html!==html){x.innerHTML=html;x.html=html}
  }
  fit()
+}
+function drawBmBar(){
+ const bar=$('#bmbar');
+ if(!bar)return;
+ const on=!!prefs.bookmarks_bar;
+ body.classList.toggle('bm-on',on);
+ bar.hidden=!on;
+ if(!on)return;
+ const list=state.bookmarks||[];
+ bar.innerHTML=list.length?list.map((l,i)=>`<button data-bm="${i}" title="${esc(l.url)}"><i>&#xe728;</i><span>${esc(l.title||hostOf(l.url))}</span></button>`).join(''):`<span style="font-size:12px;color:var(--muted);padding:0 6px">Press Ctrl+D to add bookmarks to this bar.</span>`;
+ bar.querySelectorAll('[data-bm]').forEach(b=>{
+   b.onclick=()=>{const l=list[+b.dataset.bm];if(l)send('go',l.url)};
+   b.onmousedown=e=>{if(e.button===1){e.preventDefault();const l=list[+b.dataset.bm];if(l)send('new',l.url)}};
+ });
 }
 function render(s){
  const old=state;state=s;prefs=s.prefs;theme();
@@ -109,6 +124,7 @@ function render(s){
  const home=!s.url;
  body.classList.toggle('full',s.full);body.classList.toggle('finding',!!s.find);
  $('#findbar').hidden=!s.find;
+ drawBmBar();
  $('#incog').hidden=!s.incognito;
  action('downloads')?.classList.toggle('dl-active',!!s.downloading);
  $('#start').hidden=!home;$('#error').hidden=!active.failed||home;
@@ -326,7 +342,7 @@ function page(transition=true){
     ];
     const pick=(k,i)=>prefs[k]===i?' picked':'';
     box.innerHTML=card('Browser theme (2 Dark · 2 Light)','<div class="theme-grid">'+themes.map(([name,kind,m,b],i)=>`<button class="choice theme${pick('theme',i)}" data-pref="theme" data-val="${i}"><div class="mini" style="--mini:${m};--bar:${b}"></div><div class="theme-foot"><span>${name}</span><em>${kind}</em></div></button>`).join('')+'</div>')+
-    card('Toolbar icons',choices('icon_pack',['Fluent','Minimal Line','Soft Bold'],[0,1,2])+info('Changes the icon style on the top bar immediately.'))+
+    card('Toolbar icons',choices('icon_pack',['Fluent','Minimal Line','Soft Bold'],[0,1,2])+toggle('bookmarks_bar','Show bookmarks bar (Ctrl+Shift+B)')+info('Changes the icon style on the top bar immediately.'))+
     card('Accent color','<div class="choices">'+palette.map(c=>`<button class="color${pick('accent',c)}" style="background:${c}" title="${c}" data-pref="accent" data-val="${c}"></button>`).join('')+`<div id="hex"><input value="${prefs.accent}" maxlength="7" aria-label="Hex color"><button id="hexApply" title="Apply color">&#xe73e;</button></div></div>`)+
     card('','<div class="row" style="margin:-6px 0 10px"><h3>New tab scenes</h3>'+opt('pick','Choose file…')+'</div><div class="wall-grid">'+walls.map((n,i)=>{
       const src=wall(i);
@@ -344,7 +360,9 @@ function page(transition=true){
       card('Search bar alignment','<div class="pos-grid">'+posLabels.map(([lbl,cls],i)=>`<button class="choice pos-card${curPos===i?' picked':''}" data-pref="search_pos" data-val="${i}"><div class="pos-mini ${cls}"></div><span>${lbl}</span></button>`).join('')+'</div>'+info('Move the VESPER wordmark, search box, and shortcuts to the left, center, or right of the start page.'))+
       card('Clock position','<div class="pos-grid">'+posLabels.map(([lbl,cls],i)=>`<button class="choice pos-card${curClk===i?' picked':''}" data-pref="clock_pos" data-val="${i}"><div class="pos-mini clk ${cls}"></div><span>${lbl}</span></button>`).join('')+'</div>'+toggle('clock','Show clock and date'))+
       card('Default search engine',choices('engine',engines))+
+      card('Default browser','<div class="row">Make Vesper your default Windows browser for http/https links<button class="option" id="defBrowser">Set as default</button></div>'+info('Registers Vesper in Windows Default Apps so links from Telegram, Discord, and other apps open in Vesper.'))+
       card('Shortcuts & bookmarks','<div class="choices">'+opt('links','Edit shortcuts')+opt('notes','Open notes')+`<button class="option" id="impHome">Import Chrome / Edge bookmarks</button>`+'</div><p id="impMsg"></p>');
+      $('#defBrowser').onclick=()=>send('default_browser');
       $('#impHome').onclick=()=>send('import_bookmarks');
  }else if(category===2){
     box.innerHTML=card('',toggle('motion','Enable animations'))+card('Individual effects',toggle('character','Character and GIF playback')+toggle('weather','Snow and ambient particles')+toggle('transitions','Interface transitions'));
@@ -433,7 +451,14 @@ function page(transition=true){
         toggle('block_mic','Block microphone access')+
         toggle('block_geo','Block location (geolocation)')+
         toggle('block_notify','Block notifications')+
-        info('When off, websites ask for your permission per session without saving it permanently.'));
+        info('When off, websites ask for your permission per session without saving it permanently.'))+
+      card('Clear browsing data',
+        '<div class="clr-list">'+
+        '<label class="clr-item"><input type="checkbox" id="clrHist" checked> Browsing history &amp; recent searches</label>'+
+        '<label class="clr-item"><input type="checkbox" id="clrCook" checked> Cookies &amp; site logins</label>'+
+        '<label class="clr-item"><input type="checkbox" id="clrCache" checked> Cached images &amp; files</label>'+
+        '</div><div class="choices"><button class="primary" id="clrRun" style="flex:none;padding:0 18px">Clear selected data</button></div><p id="clrMsg"></p>');
+    $('#clrRun').onclick=()=>send('clear_data','',0,{history:$('#clrHist').checked,cookies:$('#clrCook').checked,cache:$('#clrCache').checked});
  }else if(category===6)box.innerHTML=card('','<div class="hk-grid">'+hotkeys.map(([l,k])=>`<div class="row">${l}<kbd>${k}</kbd></div>`).join('')+'</div>');
  else box.innerHTML='';
  if(transition)animate(box)
@@ -497,7 +522,7 @@ function openPanel(p){
     const row=(act,ic,label,key='',cls='')=>`<button class="mitem${cls?' '+cls:''}" data-m="${act}">${svgIcon(ic)}<span>${label}</span>${key?'<em>'+key+'</em>':''}</button>`;
     const updRow=state.update?row('update','downloads','Update available · v'+esc(state.update),'','upd')+'<div class="msep"></div>':'';
     $('#menu').innerHTML=
-      `<div class="mhead">${logo}<b>VESPER</b><small>0.6.2</small><button data-act="dismiss" title="Close">&#xe8bb;</button></div>`+
+      `<div class="mhead">${logo}<b>VESPER</b><small>0.6.3</small><button data-act="dismiss" title="Close">&#xe8bb;</button></div>`+
       updRow+
       row('add','add','New tab','Ctrl+T')+
       row('incognito','shield','New Incognito window','Ctrl+Shift+N')+
@@ -506,6 +531,8 @@ function openPanel(p){
       row('full','full','Full screen','F11')+
       '<div class="msep"></div>'+
       row('favorites','favorites','Bookmarks','Ctrl+Shift+O')+
+      row('bookmarks_bar','favorites','Bookmarks bar','Ctrl+Shift+B')+
+      row('tabs_search','spark','Search open tabs','Ctrl+Shift+A')+
       row('history','history','History','Ctrl+H')+
       row('downloads','downloads','Downloads','Ctrl+J')+
       row('notes','notes','Notes')+
@@ -514,14 +541,29 @@ function openPanel(p){
       row('passwords','key','Passwords')+
       row('privacy','shield','Privacy & Security')+
       row('settings','settings','Settings','Ctrl+,')+
+      row('report_bug','shield','Report a bug')+
       '<div class="msep"></div>'+
       row('quit','quit','Exit VESPER','','danger');
     if(isPopup)requestAnimationFrame(()=>send('popup_height','',Math.ceil($('#menu').scrollHeight)+2));
     return;
  }
  if(panel==='settings'){$('#filter').value='';if(category===4)send('vault_status');page();$('#filter').focus();return}
- $('#heading').textContent=({notes:'Notes',links:'Shortcuts',tab:'Tab',engine:'Search engine',history:'History',favorites:'Bookmarks',downloads:'Downloads'})[panel];
+ $('#heading').textContent=({notes:'Notes',links:'Shortcuts',tab:'Tab',engine:'Search engine',history:'History',favorites:'Bookmarks',downloads:'Downloads',tabs_search:'Open tabs'})[panel];
  items.innerHTML='';items.scrollTop=0;
+ if(panel==='tabs_search'){
+    items.innerHTML='<input id="tabFind" placeholder="Search open tabs…"><div id="tabList"></div>';
+    const draw=()=>{
+      const q=$('#tabFind').value.trim().toLowerCase();
+      const rows=(state.tabs||[]).filter(t=>(t.title+' '+(t.url||'')).toLowerCase().includes(q));
+      $('#tabList').innerHTML=rows.length?rows.map(t=>`<div class="entry"><button class="open" data-tswitch="${t.id}"><span>${esc(t.title)}</span><small>${t.id===state.id?'Current tab':t.discarded?'Memory saved':'Open'}</small></button><button title="Close tab" class="remove" data-tclose="${t.id}">&#xe711;</button></div>`).join(''):info('No matching open tabs.');
+      $('#tabList').querySelectorAll('[data-tswitch]').forEach(b=>b.onclick=()=>{send('tab','select',+b.dataset.tswitch);send('dismiss')});
+      $('#tabList').querySelectorAll('[data-tclose]').forEach(b=>b.onclick=()=>{send('tab','remove',+b.dataset.tclose);setTimeout(draw,60)});
+    };
+    $('#tabFind').oninput=draw;
+    $('#tabFind').onkeydown=e=>{if(e.key==='Enter')$('#tabList [data-tswitch]')?.click()};
+    draw();$('#tabFind').focus();
+    return;
+ }
  if(panel==='notes'){
     items.innerHTML=info('Notes are saved automatically on this PC.')+'<textarea maxlength="100000" aria-label="Notes"></textarea>';
     const box=$('textarea');box.value=p.notes;box.oninput=()=>send('notesChanged',box.value);box.focus();box.selectionStart=box.selectionEnd=box.value.length
@@ -550,7 +592,11 @@ let editIndex=null;
 document.addEventListener('click',e=>{
  if(e.target===$('#mask'))return send('dismiss');
  const tab=e.target.closest('.tab');
- if(tab)return send('tab',e.target.closest('button')?'remove':'select',+tab.dataset.id);
+ if(tab){
+   const muteBtn=e.target.closest('[data-mute]');
+   if(muteBtn)return send('tab','mute',+muteBtn.dataset.mute);
+   return send('tab',e.target.closest('button')?'remove':'select',+tab.dataset.id);
+ }
  const b=e.target.closest('button');if(!b)return;
  const d=b.dataset;
  if(d.pref){
@@ -568,9 +614,10 @@ document.addEventListener('click',e=>{
     if(d.m==='appearance'){category=0;send('settings','',0)}
     else if(d.m==='passwords'){category=4;send('settings','',4)}
     else if(d.m==='privacy'){category=5;send('settings','',5)}
-    else if(d.m==='update'){send('dismiss');send('new','https://github.com/e3x4i/Vesper/releases/latest')}
+    else if(d.m==='update'){send('update_install')}
+    else if(d.m==='report_bug'){send('dismiss');send('new','https://e3x4i.cc/crash-logs')}
     else if(d.m==='settings'){send('settings','',-1)}
-    else if(d.m==='add'||d.m==='incognito'||d.m==='reopen'||d.m==='find'||d.m==='full'){send('dismiss');send(d.m)}
+    else if(d.m==='add'||d.m==='incognito'||d.m==='reopen'||d.m==='find'||d.m==='full'||d.m==='bookmarks_bar'){send('dismiss');send(d.m)}
     else send(d.m);
  }
  else if(d.act==='shield'){category=5;send('settings')}
@@ -590,6 +637,12 @@ document.oncontextmenu=e=>{
 };
 $('#drag').onmousedown=e=>{if(e.button===0)send(e.detail===2?'max':'drag')};
 strip.onwheel=e=>{strip.scrollLeft+=e.deltaY};
+strip.onmousedown=e=>{
+ if(e.button===1){
+   const tab=e.target.closest('.tab');
+   if(tab){e.preventDefault();send('tab','remove',+tab.dataset.id)}
+ }
+};
 $('#submit').onclick=()=>{closeSuggest();send('go',query.value)};
 $('#pause').onclick=()=>set('motion',!prefs.motion);
 let acField=null,acItems=[],acIdx=-1,acGhost='';
@@ -749,7 +802,7 @@ document.onkeydown=e=>{
  if(e.isComposing)return;
  let k=/^Key[A-Z]$/.test(e.code)?e.code.slice(-1).toLowerCase():e.code==='Comma'?',':e.key.toLowerCase(),cmd;
  if(e.ctrlKey&&!e.altKey){
-    if(e.shiftKey)cmd=({t:'reopen',n:'incognito',o:'favorites',r:'hard',tab:'prev','+':'in'})[k];
+    if(e.shiftKey)cmd=({t:'reopen',n:'incognito',o:'favorites',a:'tabs_search',b:'bookmarks_bar',r:'hard',tab:'prev','+':'in'})[k];
     else cmd=({t:'add',f:'find',w:'close',f4:'close',l:'address',e:'address',k:'address',r:'reload',d:'bookmark',j:'downloads',h:'history',',':'settings',tab:'next',pageup:'prev',pagedown:'next','=':'in','+':'in','-':'out','0':'reset',f5:'hard'})[k]||(/^[1-9]$/.test(k)?k:'')
  }else if(e.altKey)cmd=({d:'address',arrowleft:'back',arrowright:'forward',home:'home',f4:'exit'})[k];
  else cmd=({f11:'full',escape:'escape',f5:'reload',f6:'address'})[k];
@@ -817,6 +870,7 @@ api.addEventListener('message',({data:s})=>{
  if(s.kind==='find_open'){$('#findInput').focus();$('#findInput').select()}
  if(s.kind==='find_res'){$('#findCount').textContent=`${s.active||0} / ${s.count||0}`}
  if(s.kind==='imported'&&$('#impMsg')){$('#impMsg').textContent=s.count?`Imported ${s.count} bookmarks from Chrome / Edge.`:'No new bookmarks found in Chrome / Edge.'}
+ if(s.kind==='data_cleared'&&$('#clrMsg')){$('#clrMsg').textContent='Selected browsing data cleared.'}
 });
 const findIn=$('#findInput');
 findIn.oninput=()=>send('find',findIn.value,0,{next:false,back:false});

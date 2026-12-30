@@ -1,5 +1,21 @@
 # Vesper changelog
 
+## [0.6.3] - 2026-12-30
+
+### Added
+- **Default Browser & External Link Handoff**: Register Vesper in Windows Default Apps from **Settings → Home → Set as default**; external `http`/`https` links from Telegram, Discord, and other apps open in a new tab inside the running Vesper window via `WM_COPYDATA`.
+- **Web Page Right-Click Context Menu**: *Open link in new tab*, *Open link in Incognito window*, *Copy link address*, *Open / Save / Copy image*, and *Search web for "…"* for selected text.
+- **Tab Audio Indicator & 1-Click Mute**: Tabs playing audio or video display a speaker icon; click it directly to mute/unmute without switching tabs.
+- **1-Click In-Browser Updater**: Clicking the green **Update available** item in the Vesper menu downloads the latest lightweight `Vesper-Setup-*.exe` to `%TEMP%`, launches it, and closes Vesper cleanly for seamless updating.
+- **Optional Bookmarks Bar (`Ctrl+Shift+B`)**: Toggleable slim bar below the address bar (off by default to preserve minimalism; middle-click opens in a new tab).
+- **Search Open Tabs (`Ctrl+Shift+A`)**: Instant filter over all open tabs with quick switch and close buttons.
+- **Middle-Click Tab Close**: Click any tab with the mouse wheel to close it immediately.
+- **Clear Browsing Data**: Selective clearing of browsing history & recent searches, cookies (`cef_cookie_manager_t::delete_cookies`), and cache in **Settings → Privacy & Security**.
+- **Report a Bug**: Quick link to `https://e3x4i.cc/crash-logs` inside the Vesper menu.
+
+### Fixed
+- **Critical Crash Fix (`0x80000003` / `0xC0000005`)**: Zero-initialized the `elems[8]` array passed to CEF `post_data_t::get_elements` in IPC handling, eliminating random `libcef.dll` crashes during UI interactions.
+
 ## [0.6.2] - 2026-12-30
 
 ### Added

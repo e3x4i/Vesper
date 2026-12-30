@@ -50,6 +50,8 @@ pub enum Event {
     Quit,
     Notice(String),
     UpdateReady(String),
+    UpdateDownloaded(PathBuf),
+    OpenUrl(String),
     Command(&'static str),
     Cef(u64, c_int, String),
 }
@@ -172,6 +174,41 @@ fn check_latest_release() -> Option<String> {
             None
         }
     }
+}
+
+fn download_installer_to_temp(ver: &str) -> Option<PathBuf> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let clean: String = ver
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '.')
+        .take(24)
+        .collect();
+    if clean.is_empty() {
+        return None;
+    }
+    let url = format!(
+        "https://github.com/e3x4i/Vesper/releases/download/v{clean}/Vesper-Setup-{clean}.exe"
+    );
+    let out = env::temp_dir().join(format!("Vesper-Setup-{clean}.exe"));
+    let _ = fs::remove_file(&out);
+    let status = std::process::Command::new("curl.exe")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args(["-sS", "-L", "-f", "--max-time", "60", "-o"])
+        .arg(&out)
+        .arg(&url)
+        .status()
+        .ok()?;
+    if !status.success() {
+        let _ = fs::remove_file(&out);
+        return None;
+    }
+    let bytes = fs::read(&out).ok()?;
+    if bytes.len() < 100_000 || &bytes[..2] != b"MZ" {
+        let _ = fs::remove_file(&out);
+        return None;
+    }
+    Some(out)
 }
 
 fn collect_chromium_nodes(node: &Value, out: &mut Vec<Link>) {
@@ -328,6 +365,8 @@ extern "C" fn on_cef_key(_tab_id: u64, vk: c_int, modifiers: u32) -> c_int {
         match vk {
             84 if shift => Some("reopen"),
             84 => Some("add"),
+            65 if shift => Some("tabs_search"),
+            66 if shift => Some("bookmarks_bar"),
             87 | 115 => Some("close"),
             69 | 75 | 76 => Some("address"),
             188 => Some("settings"),
@@ -385,6 +424,7 @@ struct Tab {
     loading: bool,
     can_back: bool,
     can_fwd: bool,
+    audible: bool,
     muted: bool,
     pinned: bool,
     discarded: bool,
@@ -409,6 +449,7 @@ impl Tab {
             loading: false,
             can_back: false,
             can_fwd: false,
+            audible: false,
             muted: false,
             pinned: l.pinned,
             discarded: false,
@@ -569,7 +610,13 @@ impl App {
         if self.ui.full {
             0
         } else {
-            let base = if self.find_open && !self.cur().url.is_empty() { 122 } else { 80 };
+            let mut base = 80;
+            if self.p.prefs.bookmarks_bar {
+                base += 30;
+            }
+            if self.find_open && !self.cur().url.is_empty() {
+                base += 42;
+            }
             let d = native::dpi(self.ui.h);
             (base * d + 48) / 96
         }
@@ -624,7 +671,7 @@ impl App {
                     "loading": t.loading,
                     "asleep": false,
                     "failed": false,
-                    "audio": false,
+                    "audio": t.audible,
                     "mute": t.muted
                 })
             })
@@ -657,6 +704,7 @@ impl App {
             "update": self.update_ver,
             "prefs": self.p.prefs,
             "shortcuts": self.p.shortcuts,
+            "bookmarks": &self.p.favorites[..self.p.favorites.len().min(30)],
             "searches": &self.p.searches[..self.p.searches.len().min(60)],
             "suggest_sites": suggest_sites
         }));
@@ -1002,7 +1050,7 @@ impl App {
         let nonce = self.seq ^ (now_ms() as u64) ^ 0x5653_5043;
         self.tabs[i].cred_nonce = nonce;
         let js = format!(
-            "(()=>{{if(window.__vspCredN==={nonce})return;window.__vspCredN={nonce};const emit=(root)=>{{const p=(root||document).querySelector('input[type=\"password\"]:not([disabled])');if(!p||!p.value||p.value.length<2)return;const box=p.closest('form')||document;const cands=[...box.querySelectorAll('input:not([disabled]):not([type=\"hidden\"])')];let u='';for(const el of cands){{if(el===p)break;const t=(el.type||'text').toLowerCase();if((t==='email'||t==='text'||t==='tel')&&el.value&&el.value.trim()){{u=el.value.trim()}}}}console.debug('__VSP_CRED_{nonce}:'+JSON.stringify({{u,p:p.value}}));}};document.addEventListener('submit',e=>emit(e.target),true);document.addEventListener('keydown',e=>{{if(e.key==='Enter'&&e.target&&e.target.type==='password')emit(e.target.closest('form')||document)}},true);document.addEventListener('click',e=>{{const b=e.target&&e.target.closest&&e.target.closest('button,input[type=\"submit\"]');if(b)emit(b.closest('form')||document)}},true);}})();"
+            "(()=>{{if(window.__vspCredN==={nonce})return;window.__vspCredN={nonce};const emit=(root)=>{{const p=(root||document).querySelector('input[type=\"password\"]:not([disabled])');if(!p||!p.value||p.value.length<2)return;const box=p.closest('form')||document;const cands=[...box.querySelectorAll('input:not([disabled]):not([type=\"hidden\"])')];let u='';for(const el of cands){{if(el===p)break;const t=(el.type||'text').toLowerCase();if((t==='email'||t==='text'||t==='tel')&&el.value&&el.value.trim()){{u=el.value.trim()}}}}console.debug('__VSP_CRED_{nonce}:'+JSON.stringify({{u,p:p.value}}));}};document.addEventListener('submit',e=>emit(e.target),true);document.addEventListener('keydown',e=>{{if(e.key==='Enter'&&e.target&&e.target.type==='password')emit(e.target.closest('form')||document)}},true);document.addEventListener('click',e=>{{const b=e.target&&e.target.closest&&e.target.closest('button,input[type=\"submit\"]');if(b)emit(b.closest('form')||document)}},true);let __lastA=-1;const chkA=()=>{{let on=0;for(const m of document.querySelectorAll('video,audio')){{if(!m.paused&&!m.ended&&!m.muted&&m.volume>0){{on=1;break}}}}if(on!==__lastA){{__lastA=on;console.debug('__VSP_AUD_{nonce}:'+on)}}}};for(const ev of ['play','pause','ended','volumechange','emptied'])document.addEventListener(ev,chkA,true);}})();"
         );
         let c = cef::cstr(&js);
         cef::vesper_cef_exec_js(self.tabs[i].id, c.as_ptr());
@@ -1249,8 +1297,32 @@ impl App {
                     let _ = std::process::Command::new(exe).arg("--incognito").spawn();
                 }
             }
-            "settings" | "notes" | "links" | "engine" | "history" | "favorites" | "downloads" => {
+            "settings" | "notes" | "links" | "engine" | "history" | "favorites" | "downloads" | "tabs_search" => {
                 self.open_panel(k);
+            }
+            "bookmarks_bar" => {
+                self.p.prefs.bookmarks_bar = !self.p.prefs.bookmarks_bar;
+                self.changed();
+                self.layout();
+                self.refresh();
+            }
+            "default_browser" => {
+                native::register_default_browser();
+            }
+            "update_install" => {
+                self.dismiss();
+                let ver = self.update_ver.clone();
+                if !ver.is_empty() {
+                    std::thread::spawn(move || {
+                        if let Some(path) = download_installer_to_temp(&ver) {
+                            send(Event::UpdateDownloaded(path));
+                        } else {
+                            send(Event::OpenUrl(
+                                "https://github.com/e3x4i/Vesper/releases/latest".into(),
+                            ));
+                        }
+                    });
+                }
             }
             "pick" => {
                 if let Some(src) = native::pick_image(self.ui.h) {
@@ -1378,8 +1450,12 @@ impl App {
                         self.closed.clear();
                     }
                     security::sync_flags(&o);
+                    let bm_changed = o.bookmarks_bar != self.p.prefs.bookmarks_bar;
                     self.p.prefs = o;
                     self.changed();
+                    if bm_changed {
+                        self.layout();
+                    }
                     self.refresh();
                 }
             }
@@ -1573,6 +1649,25 @@ impl App {
                     self.refresh();
                 }
             }
+            "clear_data" => {
+                if v["history"] == true {
+                    self.p.history.clear();
+                    self.p.searches.clear();
+                    self.closed.clear();
+                    self.changed();
+                }
+                if v["cookies"] == true {
+                    cef::vesper_cef_clear_cookies();
+                }
+                if v["cache"] == true {
+                    let cache_dir = self.root.join("CefCache");
+                    for sub in ["Cache", "Code Cache", "GPUCache"] {
+                        let _ = fs::remove_dir_all(cache_dir.join(sub));
+                    }
+                }
+                self.refresh();
+                self.post(json!({"kind": "data_cleared"}));
+            }
             "find" => {
                 if self.cur().live && !self.cur().url.is_empty() {
                     let fwd = if v["back"] == true { 0 } else { 1 };
@@ -1736,6 +1831,19 @@ impl App {
                 self.update_ver = ver;
                 self.refresh();
             }
+            Event::UpdateDownloaded(path) => {
+                if std::process::Command::new(&path).spawn().is_ok() {
+                    self.begin_quit();
+                } else {
+                    self.add(Link::new("", "https://github.com/e3x4i/Vesper/releases/latest"));
+                }
+            }
+            Event::OpenUrl(url) => {
+                if cef::is_site(&url) {
+                    self.restore_from_tray();
+                    self.add(Link::new("", &url));
+                }
+            }
             Event::Command(c) => self.command(c),
             Event::Cef(tab_id, kind, text) => {
                 if kind != 10 {
@@ -1816,6 +1924,28 @@ impl App {
                     }
                     return;
                 }
+                if kind == 14 {
+                    if let Some((op, val)) = text.split_once('|') {
+                        match op {
+                            "tab" if cef::is_site(val) => self.add(Link::new("", val)),
+                            "incog" if cef::is_site(val) => {
+                                if let Ok(exe) = env::current_exe() {
+                                    let _ = std::process::Command::new(exe)
+                                        .args(["--incognito", val])
+                                        .spawn();
+                                }
+                            }
+                            "copy" => native::copy_to_clipboard(self.ui.h, val),
+                            "search" => {
+                                if let Some(u) = cef::resolve(val, self.p.prefs.engine, true) {
+                                    self.add(Link::new("", &u));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    return;
+                }
                 if kind == 9 {
                     if cef::is_site(&text) {
                         self.add(Link::new("", &text));
@@ -1883,7 +2013,16 @@ impl App {
                             }
                         }
                         12 => {
-                            if text.starts_with("__VSP_CRED_") {
+                            if text.starts_with("__VSP_AUD_") {
+                                let pfx = format!("__VSP_AUD_{}:", self.tabs[i].cred_nonce);
+                                if let Some(v) = text.strip_prefix(&pfx) {
+                                    let on = v == "1";
+                                    if self.tabs[i].audible != on {
+                                        self.tabs[i].audible = on;
+                                        self.refresh();
+                                    }
+                                }
+                            } else if text.starts_with("__VSP_CRED_") {
                                 self.handle_cred_capture(i, &text);
                             } else {
                                 self.finish_probe(tab_id, &text);
@@ -2135,6 +2274,9 @@ pub extern "C" fn RunWinMain(
         let trial = env::var("VESPER_TRIAL").ok();
         let bench = trial.is_some();
         let incognito = env::args().any(|a| a == "--incognito");
+        let startup_url = env::args()
+            .skip(1)
+            .find(|a| !a.starts_with('-') && cef::is_site(a));
 
         if !bench && !incognito {
             let mutex = CreateMutexW(null(), 0, w!("Local\\VesperCef050"));
@@ -2147,6 +2289,9 @@ pub extern "C" fn RunWinMain(
                         ShowWindow(h, SW_RESTORE);
                     }
                     SetForegroundWindow(h);
+                    if let Some(ref u) = startup_url {
+                        native::send_url_to_existing(h, u);
+                    }
                 }
                 return 0;
             }
@@ -2252,8 +2397,18 @@ pub extern "C" fn RunWinMain(
         if tabs.is_empty() {
             tabs.push(Tab::blank(1));
         }
-        let at = p.selected.min(tabs.len() - 1);
-        let seq = tabs.len() as u64;
+        let mut at = p.selected.min(tabs.len() - 1);
+        let mut seq = tabs.len() as u64;
+        if let Some(u) = startup_url {
+            seq += 1;
+            if tabs.len() == 1 && tabs[0].url.is_empty() {
+                tabs[0] = Tab::new(seq, Link::new("", &u));
+                at = 0;
+            } else {
+                tabs.push(Tab::new(seq, Link::new("", &u)));
+                at = tabs.len() - 1;
+            }
+        }
         security::set_active_tab(tabs[at].id);
 
         let mut r = RECT::default();
