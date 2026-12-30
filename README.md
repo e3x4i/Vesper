@@ -1,14 +1,14 @@
 # Vesper 0.6.1 · Native CEF
 
-Vesper is a lightweight Windows x64 browser built with Rust and Chromium Embedded Framework (CEF). The standalone installer bundles Chromium 158 with the Windows process sandbox enabled — no Microsoft Edge WebView2 dependency. The interface is in English.
+Vesper is a lightweight Windows x64 browser built with Rust and Chromium Embedded Framework (CEF). The 2.7 MiB online installer downloads Chromium 158 (verified via embedded SHA-256) with the Windows process sandbox enabled — no Microsoft Edge WebView2 dependency. The interface is in English.
 
 **[Website (e3x4i.cc/vesper)](https://e3x4i.cc/vesper)** · **[Download Vesper 0.6.1](https://github.com/e3x4i/Vesper/releases/tag/v0.6.1)** · [All Releases](https://github.com/e3x4i/Vesper/releases) · [Changelog](CHANGELOG.md) · [Benchmarks](COMPARISON.md) · [MIT License](LICENSE)
 
-![Vesper home page with the Mist scene](docs/images/home-060.png)
+![Vesper home page with the Mist scene](docs/images/home-061.png)
 
 ## Start Vesper
 
-Run **Vesper-Setup-0.6.1.exe**. The native Win32 installer bundles the full Chromium engine and supports **Install**, **Update** (automatically detecting existing 0.4.4 / 0.5.0 installations while preserving your profile), **Repair**, and **Uninstall**, with custom folder selection (**Change**).
+Run **Vesper-Setup-0.6.1.exe** (`2.67 MiB`). The native Win32 online installer downloads `Vesper-0.6.1-win64.zip` over HTTPS, verifies its SHA-256 checksum, and supports **Install**, **Update** (automatically detecting existing installations while preserving your profile), **Repair**, and **Uninstall**, with custom folder selection (**Change**). An offline/portable zip is also attached to every release.
 
 Click **+** to open a new tab. The home search box switches between Google, DuckDuckGo, and Bing. Right-click a shortcut to edit it or middle-click to open it in a new tab.
 
@@ -16,7 +16,7 @@ Click **+** to open a new tab. The home search box switches between Google, Duck
 
 Press **Ctrl+,** (or open the Vesper dropdown menu) to open the redesigned Settings.
 
-![Redesigned Appearance settings with 4 themes, icon packs, and accent colors](docs/images/appearance-060.png)
+![Redesigned Appearance settings with 4 themes, icon packs, and accent colors](docs/images/appearance-061.png)
 
 - **4 Themes (2 Dark · 2 Light)** — Choose **Graphite**, **Obsidian**, **Cloud**, or **Alabaster**, set a custom hex accent color, and pick **Fluent**, **Minimal Line**, or **Soft Bold** toolbar icons.
 - **4 Animated Start-Page Scenes** — Switch between **Mist** (dark), **Ember** (dark, glowing embers & snow), **Paper** (light, floating petals), and **Veil** (light, drifting mist & birds), or import your own PNG, JPG, JPEG, GIF, or WebP.
@@ -24,14 +24,14 @@ Press **Ctrl+,** (or open the Vesper dropdown menu) to open the redesigned Setti
 
 | Ember · Obsidian Dark | Paper · Cloud Light | Veil · Alabaster Light |
 | :---: | :---: | :---: |
-| ![Ember](docs/images/ember-060.png) | ![Paper](docs/images/paper-060.png) | ![Veil](docs/images/veil-060.png) |
+| ![Ember](docs/images/ember-061.png) | ![Paper](docs/images/paper-061.png) | ![Veil](docs/images/veil-061.png) |
 
 ## Password Manager & Privacy
 
 - **Password Manager (Windows Hello + DPAPI)** — Open **Settings → Passwords** (or **Menu → Passwords**). Credentials are stored locally in `vault.dpapi`, encrypted with Windows DPAPI, and unlocked via native WinRT **Windows Hello** (PIN, fingerprint, or face). Includes search, add/edit/delete, an 18-character password generator, one-click copy, and automatic lock when Settings closes.
 - **Privacy & Security** — Windows DPAPI profile encryption, Windows Hello browser lock, HTTPS-Only mode, BiDi URL spoofing protection, built-in AdBlock & Tracker blocking (`Basic / Balanced / Strict` + DNT / Sec-GPC), risky executable download guard, and per-session site permission controls.
 
-![Vesper Password Manager protected by Windows Hello](docs/images/passwords-060.png)
+![Vesper Password Manager protected by Windows Hello](docs/images/passwords-061.png)
 
 ## Keep tabs ready
 
