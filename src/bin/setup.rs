@@ -60,6 +60,223 @@ use windows_sys::{
 extern "system" {
     fn GdipCreateBitmapFromStream(stream: *mut std::ffi::c_void, bitmap: *mut *mut GpBitmap)
         -> i32;
+    fn GdipSetSmoothingMode(graphics: *mut GpGraphics, mode: i32) -> i32;
+    fn GdipSetPixelOffsetMode(graphics: *mut GpGraphics, mode: i32) -> i32;
+    fn GdipCreateSolidFill(color: u32, brush: *mut *mut std::ffi::c_void) -> i32;
+    fn GdipDeleteBrush(brush: *mut std::ffi::c_void) -> i32;
+    fn GdipCreatePen1(color: u32, width: f32, unit: i32, pen: *mut *mut std::ffi::c_void) -> i32;
+    fn GdipSetPenStartCap(pen: *mut std::ffi::c_void, cap: i32) -> i32;
+    fn GdipSetPenEndCap(pen: *mut std::ffi::c_void, cap: i32) -> i32;
+    fn GdipSetPenLineJoin(pen: *mut std::ffi::c_void, join: i32) -> i32;
+    fn GdipDeletePen(pen: *mut std::ffi::c_void) -> i32;
+    fn GdipCreatePath(brush_mode: i32, path: *mut *mut std::ffi::c_void) -> i32;
+    fn GdipDeletePath(path: *mut std::ffi::c_void) -> i32;
+    fn GdipAddPathArc(
+        path: *mut std::ffi::c_void,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        start_angle: f32,
+        sweep_angle: f32,
+    ) -> i32;
+    fn GdipClosePathFigure(path: *mut std::ffi::c_void) -> i32;
+    fn GdipFillPath(
+        graphics: *mut GpGraphics,
+        brush: *mut std::ffi::c_void,
+        path: *mut std::ffi::c_void,
+    ) -> i32;
+    fn GdipDrawPath(
+        graphics: *mut GpGraphics,
+        pen: *mut std::ffi::c_void,
+        path: *mut std::ffi::c_void,
+    ) -> i32;
+    fn GdipFillEllipse(
+        graphics: *mut GpGraphics,
+        brush: *mut std::ffi::c_void,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+    ) -> i32;
+    fn GdipDrawArc(
+        graphics: *mut GpGraphics,
+        pen: *mut std::ffi::c_void,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        start_angle: f32,
+        sweep_angle: f32,
+    ) -> i32;
+    fn GdipDrawLine(
+        graphics: *mut GpGraphics,
+        pen: *mut std::ffi::c_void,
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+    ) -> i32;
+    fn GdipFillPolygon(
+        graphics: *mut GpGraphics,
+        brush: *mut std::ffi::c_void,
+        points: *const GpPointF,
+        count: i32,
+        fill_mode: i32,
+    ) -> i32;
+    fn GdipSetClipPath(
+        graphics: *mut GpGraphics,
+        path: *mut std::ffi::c_void,
+        combine_mode: i32,
+    ) -> i32;
+    fn GdipResetClip(graphics: *mut GpGraphics) -> i32;
+    fn GdipSetTextRenderingHint(graphics: *mut GpGraphics, mode: i32) -> i32;
+    fn GdipCreateFontFamilyFromName(
+        name: *const u16,
+        font_collection: *mut std::ffi::c_void,
+        font_family: *mut *mut std::ffi::c_void,
+    ) -> i32;
+    fn GdipDeleteFontFamily(font_family: *mut std::ffi::c_void) -> i32;
+    fn GdipCreateFont(
+        font_family: *mut std::ffi::c_void,
+        em_size: f32,
+        style: i32,
+        unit: i32,
+        font: *mut *mut std::ffi::c_void,
+    ) -> i32;
+    fn GdipDeleteFont(font: *mut std::ffi::c_void) -> i32;
+    fn GdipCreateStringFormat(
+        format_attributes: i32,
+        language: u16,
+        format: *mut *mut std::ffi::c_void,
+    ) -> i32;
+    fn GdipDeleteStringFormat(format: *mut std::ffi::c_void) -> i32;
+    fn GdipSetStringFormatAlign(format: *mut std::ffi::c_void, align: i32) -> i32;
+    fn GdipSetStringFormatLineAlign(format: *mut std::ffi::c_void, align: i32) -> i32;
+    fn GdipSetStringFormatTrimming(format: *mut std::ffi::c_void, trimming: i32) -> i32;
+    fn GdipDrawString(
+        graphics: *mut GpGraphics,
+        string: *const u16,
+        length: i32,
+        font: *mut std::ffi::c_void,
+        layout_rect: *const GpRectF,
+        string_format: *mut std::ffi::c_void,
+        brush: *mut std::ffi::c_void,
+    ) -> i32;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct GpRectF {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct GpPointF {
+    x: f32,
+    y: f32,
+}
+
+fn colorref_to_argb(bgr: u32, alpha: u8) -> u32 {
+    let r = bgr & 0xFF;
+    let g = (bgr >> 8) & 0xFF;
+    let b = (bgr >> 16) & 0xFF;
+    ((alpha as u32) << 24) | (r << 16) | (g << 8) | b
+}
+
+unsafe fn gp_round_path(x: f32, y: f32, w: f32, h: f32, rad: f32) -> *mut std::ffi::c_void {
+    let mut path: *mut std::ffi::c_void = null_mut();
+    GdipCreatePath(0, &mut path);
+    if path.is_null() {
+        return null_mut();
+    }
+    let r = rad.min(w * 0.5).min(h * 0.5).max(0.5);
+    let d = r * 2.0;
+    GdipAddPathArc(path, x, y, d, d, 180.0, 90.0);
+    GdipAddPathArc(path, x + w - d, y, d, d, 270.0, 90.0);
+    GdipAddPathArc(path, x + w - d, y + h - d, d, d, 0.0, 90.0);
+    GdipAddPathArc(path, x, y + h - d, d, d, 90.0, 90.0);
+    GdipClosePathFigure(path);
+    path
+}
+
+unsafe fn gp_fill_round(
+    g: *mut GpGraphics,
+    r: RECT,
+    rad: f32,
+    fill_argb: u32,
+    border_argb: Option<u32>,
+) {
+    let x = r.left as f32;
+    let y = r.top as f32;
+    let w = (r.right - r.left).max(1) as f32;
+    let h = (r.bottom - r.top).max(1) as f32;
+    let path = gp_round_path(x, y, w, h, rad);
+    if path.is_null() {
+        return;
+    }
+    if (fill_argb >> 24) > 0 {
+        let mut br: *mut std::ffi::c_void = null_mut();
+        if GdipCreateSolidFill(fill_argb, &mut br) == 0 && !br.is_null() {
+            GdipFillPath(g, br, path);
+            GdipDeleteBrush(br);
+        }
+    }
+    if let Some(bc) = border_argb {
+        let mut pen: *mut std::ffi::c_void = null_mut();
+        if GdipCreatePen1(bc, 1.2, 2, &mut pen) == 0 && !pen.is_null() {
+            GdipDrawPath(g, pen, path);
+            GdipDeletePen(pen);
+        }
+    }
+    GdipDeletePath(path);
+}
+
+unsafe fn gp_draw_check(
+    g: *mut GpGraphics,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    stroke: f32,
+    argb: u32,
+    progress: f32,
+) {
+    let p = progress.clamp(0.0, 1.0);
+    if p <= 0.01 {
+        return;
+    }
+    let mut pen: *mut std::ffi::c_void = null_mut();
+    if GdipCreatePen1(argb, stroke, 2, &mut pen) != 0 || pen.is_null() {
+        return;
+    }
+    // LineCapRound = 2, LineJoinRound = 2
+    GdipSetPenStartCap(pen, 2);
+    GdipSetPenEndCap(pen, 2);
+    GdipSetPenLineJoin(pen, 2);
+
+    let x0 = cx - size * 0.42;
+    let y0 = cy + size * 0.02;
+    let x1 = cx - size * 0.10;
+    let y1 = cy + size * 0.34;
+    let x2 = cx + size * 0.46;
+    let y2 = cy - size * 0.30;
+
+    let seg1 = (p / 0.38).clamp(0.0, 1.0);
+    let ax = x0 + (x1 - x0) * seg1;
+    let ay = y0 + (y1 - y0) * seg1;
+    GdipDrawLine(g, pen, x0, y0, ax, ay);
+
+    if p > 0.38 {
+        let seg2 = ((p - 0.38) / 0.62).clamp(0.0, 1.0);
+        let bx = x1 + (x2 - x1) * seg2;
+        let by = y1 + (y2 - y1) * seg2;
+        GdipDrawLine(g, pen, x1, y1, bx, by);
+    }
+    GdipDeletePen(pen);
 }
 
 #[link(name = "winhttp")]
@@ -748,6 +965,9 @@ struct UiState {
     prog_title: String,
     prog_step: String,
     prog_pct: u8,
+    disp_pct: f32,
+    anim_tick: f32,
+    check_anim: f32,
     done_sub: String,
     hover: u32,
     hits: Vec<HitRect>,
@@ -767,47 +987,110 @@ fn pt_in(r: &RECT, x: i32, y: i32) -> bool {
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
 }
 
-unsafe fn make_font(dpi: i32, px: i32, weight: i32) -> HFONT {
-    CreateFontW(
-        -sc(px, dpi),
-        0,
-        0,
-        0,
-        weight,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        5,
-        0,
-        w!("Segoe UI"),
-    )
+#[derive(Clone, Copy)]
+struct GpFontSpec {
+    px: f32,
+    bold: bool,
 }
+
+unsafe fn make_font(dpi: i32, px: i32, weight: i32) -> GpFontSpec {
+    GpFontSpec {
+        px: sc(px, dpi) as f32,
+        bold: weight >= 600,
+    }
+}
+
+unsafe fn delete_font(_f: GpFontSpec) {}
 
 unsafe fn fill_round(dc: HDC, r: RECT, rad: i32, fill: u32, border: Option<u32>) {
-    let br = CreateSolidBrush(fill);
-    let pen = match border {
-        Some(c) => CreatePen(PS_SOLID, 1, c),
-        None => CreatePen(PS_NULL, 0, 0),
-    };
-    let old_b = SelectObject(dc, br as _);
-    let old_p = SelectObject(dc, pen as _);
-    RoundRect(dc, r.left, r.top, r.right, r.bottom, rad, rad);
-    SelectObject(dc, old_b);
-    SelectObject(dc, old_p);
-    DeleteObject(br as _);
-    DeleteObject(pen as _);
+    let mut g: *mut GpGraphics = null_mut();
+    if GdipCreateFromHDC(dc, &mut g) == 0 && !g.is_null() {
+        GdipSetSmoothingMode(g, 4); // SmoothingModeAntiAlias
+        GdipSetPixelOffsetMode(g, 2); // PixelOffsetModeHighQuality
+        gp_fill_round(
+            g,
+            r,
+            rad as f32,
+            colorref_to_argb(fill, 255),
+            border.map(|b| colorref_to_argb(b, 255)),
+        );
+        GdipDeleteGraphics(g);
+    }
 }
 
-unsafe fn draw_text(dc: HDC, font: HFONT, color: u32, text: &str, mut r: RECT, flags: u32) {
-    let old = SelectObject(dc, font as _);
-    SetTextColor(dc, color);
-    SetBkMode(dc, TRANSPARENT as i32);
-    let w = wide(text);
-    DrawTextW(dc, w.as_ptr(), (w.len() - 1) as i32, &mut r, flags | DT_NOPREFIX);
-    SelectObject(dc, old);
+unsafe fn draw_text(dc: HDC, font: GpFontSpec, color: u32, text: &str, r: RECT, flags: u32) {
+    let mut g: *mut GpGraphics = null_mut();
+    if GdipCreateFromHDC(dc, &mut g) != 0 || g.is_null() {
+        return;
+    }
+    GdipSetSmoothingMode(g, 4);
+    GdipSetPixelOffsetMode(g, 2);
+    // TextRenderingHintAntiAlias = 4 (smooth subpixel grayscale AA, zero jagged stems or ClearType fringes)
+    GdipSetTextRenderingHint(g, 4);
+
+    let mut fam: *mut std::ffi::c_void = null_mut();
+    let w_var = wide("Segoe UI Variable Text");
+    if GdipCreateFontFamilyFromName(w_var.as_ptr(), null_mut(), &mut fam) != 0 || fam.is_null() {
+        let w_fb = wide("Segoe UI");
+        let _ = GdipCreateFontFamilyFromName(w_fb.as_ptr(), null_mut(), &mut fam);
+    }
+    if fam.is_null() {
+        GdipDeleteGraphics(g);
+        return;
+    }
+
+    let mut gp_font: *mut std::ffi::c_void = null_mut();
+    // style: 0 = Regular, 1 = Bold; unit: 2 = UnitPixel
+    let style = if font.bold { 1 } else { 0 };
+    if GdipCreateFont(fam, font.px, style, 2, &mut gp_font) == 0 && !gp_font.is_null() {
+        let mut fmt: *mut std::ffi::c_void = null_mut();
+        // StringFormatFlagsNoWrap = 0x1000 when DT_SINGLELINE is set
+        let fmt_flags = if (flags & DT_SINGLELINE) != 0 { 0x1000 } else { 0 };
+        if GdipCreateStringFormat(fmt_flags, 0, &mut fmt) == 0 && !fmt.is_null() {
+            let h_align = if (flags & DT_CENTER) != 0 {
+                1
+            } else if (flags & DT_RIGHT) != 0 {
+                2
+            } else {
+                0
+            };
+            let v_align = if (flags & DT_VCENTER) != 0 { 1 } else { 0 };
+            GdipSetStringFormatAlign(fmt, h_align);
+            GdipSetStringFormatLineAlign(fmt, v_align);
+            if (flags & DT_PATH_ELLIPSIS) != 0 {
+                // StringTrimmingEllipsisPath = 5
+                GdipSetStringFormatTrimming(fmt, 5);
+            } else if (flags & DT_SINGLELINE) != 0 {
+                // StringTrimmingEllipsisCharacter = 3
+                GdipSetStringFormatTrimming(fmt, 3);
+            }
+
+            let mut br: *mut std::ffi::c_void = null_mut();
+            if GdipCreateSolidFill(colorref_to_argb(color, 255), &mut br) == 0 && !br.is_null() {
+                let rect_f = GpRectF {
+                    x: r.left as f32,
+                    y: r.top as f32,
+                    w: (r.right - r.left).max(1) as f32,
+                    h: (r.bottom - r.top).max(1) as f32,
+                };
+                let w = wide(text);
+                GdipDrawString(
+                    g,
+                    w.as_ptr(),
+                    (w.len() - 1) as i32,
+                    gp_font,
+                    &rect_f,
+                    fmt,
+                    br,
+                );
+                GdipDeleteBrush(br);
+            }
+            GdipDeleteStringFormat(fmt);
+        }
+        GdipDeleteFont(gp_font);
+    }
+    GdipDeleteFontFamily(fam);
+    GdipDeleteGraphics(g);
 }
 
 unsafe fn paint(st: &mut UiState) {
@@ -915,30 +1198,32 @@ unsafe fn paint(st: &mut UiState) {
     );
     DeleteObject(panel_br as _);
 
-    // Vector Vesper V logo + spaced VESPER wordmark over bottom gradient (matching 0.4.4)
+    // Smooth Anti-Aliased Vector Vesper V logo + spaced VESPER wordmark
     {
         let lx = sc(22, d) as f32;
         let ly = (h - sc(50, d)) as f32;
         let sx = sc(30, d) as f32 / 234.0;
         let sy = sc(23, d) as f32 / 175.0;
-        let pt = |vx: f32, vy: f32| POINT {
-            x: (lx + (vx - 12.0) * sx).round() as i32,
-            y: (ly + (vy - 43.0) * sy).round() as i32,
+        let pt = |vx: f32, vy: f32| GpPointF {
+            x: lx + (vx - 12.0) * sx,
+            y: ly + (vy - 43.0) * sy,
         };
-        let wbr = CreateSolidBrush(c_white);
-        let wpen = CreatePen(PS_NULL, 0, 0);
-        let ob = SelectObject(mem, wbr as _);
-        let op = SelectObject(mem, wpen as _);
-        let left_wing = [pt(12.0, 43.0), pt(66.0, 43.0), pt(132.0, 169.0), pt(106.0, 218.0)];
-        let right_wing = [pt(116.0, 218.0), pt(202.0, 43.0), pt(246.0, 43.0), pt(157.0, 218.0)];
-        let mid_tri = [pt(90.0, 43.0), pt(165.0, 43.0), pt(131.0, 109.0)];
-        Polygon(mem, left_wing.as_ptr(), left_wing.len() as i32);
-        Polygon(mem, right_wing.as_ptr(), right_wing.len() as i32);
-        Polygon(mem, mid_tri.as_ptr(), mid_tri.len() as i32);
-        SelectObject(mem, ob);
-        SelectObject(mem, op);
-        DeleteObject(wbr as _);
-        DeleteObject(wpen as _);
+        let mut g: *mut GpGraphics = null_mut();
+        if GdipCreateFromHDC(mem, &mut g) == 0 && !g.is_null() {
+            GdipSetSmoothingMode(g, 4);
+            GdipSetPixelOffsetMode(g, 2);
+            let mut br: *mut std::ffi::c_void = null_mut();
+            if GdipCreateSolidFill(0xFFFFFFFF, &mut br) == 0 && !br.is_null() {
+                let left_wing = [pt(12.0, 43.0), pt(66.0, 43.0), pt(132.0, 169.0), pt(106.0, 218.0)];
+                let right_wing = [pt(116.0, 218.0), pt(202.0, 43.0), pt(246.0, 43.0), pt(157.0, 218.0)];
+                let mid_tri = [pt(90.0, 43.0), pt(165.0, 43.0), pt(131.0, 109.0)];
+                GdipFillPolygon(g, br, left_wing.as_ptr(), left_wing.len() as i32, 0);
+                GdipFillPolygon(g, br, right_wing.as_ptr(), right_wing.len() as i32, 0);
+                GdipFillPolygon(g, br, mid_tri.as_ptr(), mid_tri.len() as i32, 0);
+                GdipDeleteBrush(br);
+            }
+            GdipDeleteGraphics(g);
+        }
     }
     let f_brand = make_font(d, 24, 700);
     draw_text(
@@ -954,7 +1239,7 @@ unsafe fn paint(st: &mut UiState) {
         },
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
-    DeleteObject(f_brand as _);
+    delete_font(f_brand);
 
     // Divider line
     let div_br = CreateSolidBrush(c_line);
@@ -1147,16 +1432,15 @@ unsafe fn paint(st: &mut UiState) {
                     Some(if checked { c_white } else { 0x00605048 }),
                 );
                 if checked {
-                    let f_tick = make_font(d, 12, 700);
-                    draw_text(
-                        mem,
-                        f_tick,
-                        c_ink,
-                        "✓",
-                        box_r,
-                        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                    );
-                    DeleteObject(f_tick as _);
+                    let mut g: *mut GpGraphics = null_mut();
+                    if GdipCreateFromHDC(mem, &mut g) == 0 && !g.is_null() {
+                        GdipSetSmoothingMode(g, 4);
+                        GdipSetPixelOffsetMode(g, 2);
+                        let cx = (box_r.left + box_r.right) as f32 * 0.5;
+                        let cy = (box_r.top + box_r.bottom) as f32 * 0.5;
+                        gp_draw_check(g, cx, cy, sc(11, d) as f32, sc(2, d).max(2) as f32, colorref_to_argb(c_ink, 255), 1.0);
+                        GdipDeleteGraphics(g);
+                    }
                 }
                 draw_text(
                     mem,
@@ -1267,13 +1551,14 @@ unsafe fn paint(st: &mut UiState) {
                 },
                 DT_LEFT | DT_SINGLELINE,
             );
+            let pct_shown = st.disp_pct.round().clamp(0.0, 100.0) as u8;
             draw_text(
                 mem,
                 f_chk,
                 c_text,
-                &format!("{}%", st.prog_pct),
+                &format!("{}%", pct_shown),
                 RECT {
-                    left: pr - sc(50, d),
+                    left: pr - sc(54, d),
                     top: sc(158, d),
                     right: pr,
                     bottom: sc(180, d),
@@ -1286,38 +1571,110 @@ unsafe fn paint(st: &mut UiState) {
                 right: pr,
                 bottom: sc(198, d),
             };
-            fill_round(mem, bar_r, sc(6, d), 0x0029201C, None);
-            let fill_w = (pw as u32 * st.prog_pct as u32 / 100) as i32;
-            if fill_w > 0 {
-                let fill_r = RECT {
-                    left: px,
-                    top: sc(190, d),
-                    right: px + fill_w.max(sc(8, d)),
-                    bottom: sc(198, d),
-                };
-                fill_round(mem, fill_r, sc(6, d), c_white, None);
-            }
-            if st.prog_pct >= 100 {
-                let cx = px + pw / 2;
-                let cy = sc(258, d);
-                let rad = sc(22, d);
-                let circle_r = RECT {
-                    left: cx - rad,
-                    top: cy - rad,
-                    right: cx + rad,
-                    bottom: cy + rad,
-                };
-                fill_round(mem, circle_r, rad * 2, c_white, None);
-                let f_ok = make_font(d, 22, 700);
-                draw_text(
-                    mem,
-                    f_ok,
-                    c_ink,
-                    "✓",
-                    circle_r,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                );
-                DeleteObject(f_ok as _);
+            let mut g: *mut GpGraphics = null_mut();
+            if GdipCreateFromHDC(mem, &mut g) == 0 && !g.is_null() {
+                GdipSetSmoothingMode(g, 4);
+                GdipSetPixelOffsetMode(g, 2);
+                let bar_rad = sc(4, d) as f32;
+                // Smooth track
+                gp_fill_round(g, bar_r, bar_rad, 0xFF1E222C, None);
+                // Smooth animated fill + shimmer gleam
+                let fill_w = (pw as f32 * (st.disp_pct.clamp(0.0, 100.0) / 100.0)).round() as i32;
+                if fill_w > 0 {
+                    let fw = fill_w.max(sc(8, d));
+                    let fill_r = RECT {
+                        left: px,
+                        top: bar_r.top,
+                        right: (px + fw).min(pr),
+                        bottom: bar_r.bottom,
+                    };
+                    let clip_path = gp_round_path(
+                        fill_r.left as f32,
+                        fill_r.top as f32,
+                        (fill_r.right - fill_r.left).max(1) as f32,
+                        (fill_r.bottom - fill_r.top).max(1) as f32,
+                        bar_rad,
+                    );
+                    if !clip_path.is_null() {
+                        let mut br: *mut std::ffi::c_void = null_mut();
+                        if GdipCreateSolidFill(0xFFE6ECF7, &mut br) == 0 && !br.is_null() {
+                            GdipFillPath(g, br, clip_path);
+                            GdipDeleteBrush(br);
+                        }
+                        if st.disp_pct < 99.5 {
+                            GdipSetClipPath(g, clip_path, 0);
+                            let sh_w = sc(76, d) as f32;
+                            let travel = (fw as f32) + sh_w * 2.0;
+                            let sx = (px as f32 - sh_w) + ((st.anim_tick * 160.0) % travel.max(1.0));
+                            let mut sh_br: *mut std::ffi::c_void = null_mut();
+                            if GdipCreateSolidFill(0x88FFFFFF, &mut sh_br) == 0 && !sh_br.is_null() {
+                                let sh_r = RECT {
+                                    left: sx as i32,
+                                    top: bar_r.top,
+                                    right: (sx + sh_w) as i32,
+                                    bottom: bar_r.bottom,
+                                };
+                                gp_fill_round(g, sh_r, bar_rad, 0x99FFFFFF, None);
+                                GdipDeleteBrush(sh_br);
+                            }
+                            GdipResetClip(g);
+                        }
+                        GdipDeletePath(clip_path);
+                    }
+                }
+
+                // Spinner while running -> Spring-animated checkmark circle at 100%
+                let cx = (px + pw / 2) as f32;
+                let cy = sc(264, d) as f32;
+                if st.prog_pct >= 100 && st.disp_pct >= 98.5 {
+                    let t = st.check_anim.clamp(0.0, 1.0);
+                    // Smooth spring scale overshoot for circle (0 -> 1.08 -> 1.0)
+                    let c_t = (t / 0.48).clamp(0.0, 1.0);
+                    let scale = if c_t < 1.0 {
+                        let inv = 1.0 - c_t;
+                        1.0 - inv * inv * inv + (c_t * std::f32::consts::PI).sin() * 0.12
+                    } else {
+                        1.0
+                    };
+                    let rad = sc(23, d) as f32 * scale;
+                    if rad > 1.0 {
+                        let mut br: *mut std::ffi::c_void = null_mut();
+                        if GdipCreateSolidFill(0xFFFFFFFF, &mut br) == 0 && !br.is_null() {
+                            GdipFillEllipse(g, br, cx - rad, cy - rad, rad * 2.0, rad * 2.0);
+                            GdipDeleteBrush(br);
+                        }
+                    }
+                    // Smoothly draw checkmark stroke after circle pops in
+                    let chk_t = ((t - 0.28) / 0.65).clamp(0.0, 1.0);
+                    let eased = 1.0 - (1.0 - chk_t) * (1.0 - chk_t);
+                    gp_draw_check(
+                        g,
+                        cx,
+                        cy,
+                        sc(22, d) as f32,
+                        sc(3, d).max(3) as f32,
+                        0xFF0E1016,
+                        eased,
+                    );
+                } else {
+                    let rad = sc(17, d) as f32;
+                    let stroke = sc(3, d).max(2) as f32;
+                    let mut track_pen: *mut std::ffi::c_void = null_mut();
+                    if GdipCreatePen1(0xFF232834, stroke, 2, &mut track_pen) == 0 && !track_pen.is_null() {
+                        GdipDrawArc(g, track_pen, cx - rad, cy - rad, rad * 2.0, rad * 2.0, 0.0, 360.0);
+                        GdipDeletePen(track_pen);
+                    }
+                    let mut arc_pen: *mut std::ffi::c_void = null_mut();
+                    if GdipCreatePen1(0xFFFFFFFF, stroke, 2, &mut arc_pen) == 0 && !arc_pen.is_null() {
+                        GdipSetPenStartCap(arc_pen, 2);
+                        GdipSetPenEndCap(arc_pen, 2);
+                        let start_deg = (st.anim_tick * 290.0) % 360.0;
+                        let sweep_deg = 88.0 + 36.0 * (st.anim_tick * 2.6).sin();
+                        GdipDrawArc(g, arc_pen, cx - rad, cy - rad, rad * 2.0, rad * 2.0, start_deg, sweep_deg);
+                        GdipDeletePen(arc_pen);
+                    }
+                }
+                GdipDeleteGraphics(g);
             }
         }
         Screen::DoneInstall => {
@@ -1483,7 +1840,7 @@ unsafe fn paint(st: &mut UiState) {
     }
 
     for f in [f_meta_b, f_meta, f_h1, f_sub, f_lbl, f_btn, f_chk] {
-        DeleteObject(f as _);
+        delete_font(f);
     }
 
     BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
@@ -1572,13 +1929,17 @@ unsafe fn handle_click(id: u32) {
                     st.done_sub = ds;
                     st.prog_step = "Preparing…".into();
                     st.prog_pct = 5;
+                    st.disp_pct = 0.0;
+                    st.anim_tick = 0.0;
+                    st.check_anim = 0.0;
+                    SetTimer(st.hwnd, 1, 16, None);
                     let dir = st.dir.clone();
                     let (start, desk, auto) = (st.start, st.desktop, st.autostart);
                     thread::spawn(move || {
                         let res = do_install(dir.clone(), start, desk, auto, true, None, |s, p| {
                             send_worker(WorkerEvent::Progress(s.into(), p));
                             if p >= 100 {
-                                thread::sleep(Duration::from_millis(420));
+                                thread::sleep(Duration::from_millis(950));
                             }
                         });
                         match res {
@@ -1604,11 +1965,15 @@ unsafe fn handle_click(id: u32) {
                         st.prog_title = "Uninstalling VESPER".into();
                         st.prog_step = "Removing shortcuts…".into();
                         st.prog_pct = 15;
+                        st.disp_pct = 0.0;
+                        st.anim_tick = 0.0;
+                        st.check_anim = 0.0;
+                        SetTimer(st.hwnd, 1, 16, None);
                         let dir = st.dir.clone();
                         thread::spawn(move || {
                             let res = do_uninstall(dir.clone(), true, |s, p| {
                                 send_worker(WorkerEvent::Progress(s.into(), p));
-                                thread::sleep(Duration::from_millis(if p >= 100 { 420 } else { 80 }));
+                                thread::sleep(Duration::from_millis(if p >= 100 { 950 } else { 80 }));
                             });
                             match res {
                                 Ok(()) => send_worker(WorkerEvent::Done(
@@ -1690,7 +2055,33 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             drain_worker();
             return 0;
         }
+        WM_TIMER => {
+            let mut stop = false;
+            UI.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    if st.screen == Screen::Progress {
+                        st.anim_tick += 0.016;
+                        let target = st.prog_pct as f32;
+                        st.disp_pct += (target - st.disp_pct) * 0.16;
+                        if (target - st.disp_pct).abs() < 0.25 {
+                            st.disp_pct = target;
+                        }
+                        if st.prog_pct >= 100 && st.disp_pct >= 98.5 {
+                            st.check_anim = (st.check_anim + 0.036).min(1.0);
+                        }
+                        InvalidateRect(h, null(), 0);
+                    } else {
+                        stop = true;
+                    }
+                }
+            });
+            if stop {
+                KillTimer(h, 1);
+            }
+            return 0;
+        }
         WM_DESTROY => {
+            KillTimer(h, 1);
             PostQuitMessage(0);
             return 0;
         }
@@ -1816,6 +2207,9 @@ fn main() {
                 prog_title: String::new(),
                 prog_step: String::new(),
                 prog_pct: 0,
+                disp_pct: 0.0,
+                anim_tick: 0.0,
+                check_anim: 0.0,
                 done_sub: format!("VESPER {VERSION} is installed. You can launch the browser now."),
                 hover: 0,
                 hits: Vec::new(),
