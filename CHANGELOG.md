@@ -1,5 +1,9 @@
 # Vesper changelog
 
+## [0.6.1] - 2026-12-30
+
+### Changed
+- **Lightweight Online Installer (Vesper-Setup-0.6.1.exe, 2.67 MiB)**: Reduced installer download size from 180.4 MiB to **2.67 MiB** (68x smaller). Downloads Vesper-0.6.1-win64.zip over HTTPS via native WinHTTP with live progress, verifies its embedded SHA-256 hash using Windows CNG (crypt.dll), and extracts automatically. Offline/portable archive Vesper-0.6.1-win64.zip is also attached to the release.
 ## [0.6.0] - 2026-12-29
 
 ### Added

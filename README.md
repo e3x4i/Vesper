@@ -1,14 +1,14 @@
-# Vesper 0.6.0 · Native CEF
+# Vesper 0.6.1 · Native CEF
 
 Vesper is a lightweight Windows x64 browser built with Rust and Chromium Embedded Framework (CEF). The standalone installer bundles Chromium 158 with the Windows process sandbox enabled — no Microsoft Edge WebView2 dependency. The interface is in English.
 
-**[Website (e3x4i.cc/vesper)](https://e3x4i.cc/vesper)** · **[Download Vesper 0.6.0](https://github.com/e3x4i/Vesper/releases/tag/v0.6.0)** · [All Releases](https://github.com/e3x4i/Vesper/releases) · [Changelog](CHANGELOG.md) · [Benchmarks](COMPARISON.md) · [MIT License](LICENSE)
+**[Website (e3x4i.cc/vesper)](https://e3x4i.cc/vesper)** · **[Download Vesper 0.6.1](https://github.com/e3x4i/Vesper/releases/tag/v0.6.1)** · [All Releases](https://github.com/e3x4i/Vesper/releases) · [Changelog](CHANGELOG.md) · [Benchmarks](COMPARISON.md) · [MIT License](LICENSE)
 
 ![Vesper home page with the Mist scene](docs/images/home-060.png)
 
 ## Start Vesper
 
-Run **Vesper-Setup-0.6.0.exe**. The native Win32 installer bundles the full Chromium engine and supports **Install**, **Update** (automatically detecting existing 0.4.4 / 0.5.0 installations while preserving your profile), **Repair**, and **Uninstall**, with custom folder selection (**Change**).
+Run **Vesper-Setup-0.6.1.exe**. The native Win32 installer bundles the full Chromium engine and supports **Install**, **Update** (automatically detecting existing 0.4.4 / 0.5.0 installations while preserving your profile), **Repair**, and **Uninstall**, with custom folder selection (**Change**).
 
 Click **+** to open a new tab. The home search box switches between Google, DuckDuckGo, and Bing. Right-click a shortcut to edit it or middle-click to open it in a new tab.
 
@@ -81,4 +81,4 @@ Use Windows x64, Rust stable (MSVC), Visual Studio C++ Build Tools with the Wind
 .\build.ps1 -Bench -Runs smoke,saver,saver50
 ```
 
-The browser runs from `.stage\VesperCEF.exe`. The installer is written to `dist\Vesper-Setup-0.6.0.exe`. See [the benchmark report](COMPARISON.md) for measured RAM results.
+The browser runs from `.stage\VesperCEF.exe`. The installer is written to `dist\Vesper-Setup-0.6.1.exe`. See [the benchmark report](COMPARISON.md) for measured RAM results.

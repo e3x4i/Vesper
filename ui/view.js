@@ -452,7 +452,7 @@ function openPanel(p){
  if(panel==='menu'){
     const row=(act,ic,label,key='',cls='')=>`<button class="mitem${cls?' '+cls:''}" data-m="${act}">${svgIcon(ic)}<span>${label}</span>${key?'<em>'+key+'</em>':''}</button>`;
     $('#menu').innerHTML=
-      `<div class="mhead">${logo}<b>VESPER</b><small>0.6.0</small><button data-act="dismiss" title="Close">&#xe8bb;</button></div>`+
+      `<div class="mhead">${logo}<b>VESPER</b><small>0.6.1</small><button data-act="dismiss" title="Close">&#xe8bb;</button></div>`+
       row('add','add','New tab','Ctrl+T')+
       row('reopen','reopen','Reopen closed tab','Ctrl+Shift+T')+
       row('full','full','Full screen','F11')+

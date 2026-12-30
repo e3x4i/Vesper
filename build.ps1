@@ -52,27 +52,25 @@ if(!(Test-Path "$stage\locales")){
 }
 
 if($Setup){
-    cargo build --release --offline --bin vesper-setup
-    if($LASTEXITCODE){throw 'Vesper-Setup build failed'}
-    $payload="$PWD\.build\payload.zip"
+    New-Item -ItemType Directory -Force -Path "$PWD\dist" | Out-Null
+    $ver = ([regex]::Match((Get-Content "$PWD\Cargo.toml" -Raw), 'version\s*=\s*"([^"]+)"')).Groups[1].Value
+    $payload="$PWD\dist\Vesper-$ver-win64.zip"
     if(Test-Path $payload){Remove-Item $payload -Force}
     Push-Location $stage
     try{
         $items=(Get-ChildItem -Name | Where-Object { $_ -ne 'VesperRustCEF.exe' })
         & tar.exe -a -c -f $payload @items
-        if($LASTEXITCODE){throw 'Failed to pack payload.zip'}
+        if($LASTEXITCODE){throw 'Failed to pack payload zip'}
     } finally { Pop-Location }
-    New-Item -ItemType Directory -Force -Path "$PWD\dist" | Out-Null
-    $outExe="$PWD\dist\Vesper-Setup-0.6.0.exe"
-    $out=[IO.File]::Create($outExe)
-    try{
-        foreach($part in @("$PWD\target\release\vesper-setup.exe",$payload)){
-            $in=[IO.File]::OpenRead($part)
-            try{ $in.CopyTo($out) } finally { $in.Dispose() }
-        }
-    } finally { $out.Dispose() }
-    $mb=[Math]::Round((Get-Item $outExe).Length / 1MB, 1)
-    Write-Output "SETUP_OK $outExe ($mb MiB)"
+    $payloadSha=(Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash.ToLowerInvariant()
+    $env:VESPER_PAYLOAD_SHA256=$payloadSha
+    cargo build --release --offline --bin vesper-setup
+    if($LASTEXITCODE){throw 'Vesper-Setup build failed'}
+    $outExe="$PWD\dist\Vesper-Setup-$ver.exe"
+    Copy-Item "$PWD\target\release\vesper-setup.exe" $outExe -Force
+    $exeMb=[Math]::Round((Get-Item $outExe).Length / 1MB, 2)
+    $zipMb=[Math]::Round((Get-Item $payload).Length / 1MB, 1)
+    Write-Output "SETUP_OK $outExe ($exeMb MiB, online) + $payload ($zipMb MiB, sha256=$payloadSha)"
 }
 
 if($Check -or $Bench){
