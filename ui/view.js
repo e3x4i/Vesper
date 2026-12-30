@@ -497,7 +497,7 @@ function openPanel(p){
     const row=(act,ic,label,key='',cls='')=>`<button class="mitem${cls?' '+cls:''}" data-m="${act}">${svgIcon(ic)}<span>${label}</span>${key?'<em>'+key+'</em>':''}</button>`;
     const updRow=state.update?row('update','downloads','Update available · v'+esc(state.update),'','upd')+'<div class="msep"></div>':'';
     $('#menu').innerHTML=
-      `<div class="mhead">${logo}<b>VESPER</b><small>0.7.1</small><button data-act="dismiss" title="Close">&#xe8bb;</button></div>`+
+      `<div class="mhead">${logo}<b>VESPER</b><small>0.6.2</small><button data-act="dismiss" title="Close">&#xe8bb;</button></div>`+
       updRow+
       row('add','add','New tab','Ctrl+T')+
       row('incognito','shield','New Incognito window','Ctrl+Shift+N')+

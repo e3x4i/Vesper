@@ -1,24 +1,24 @@
-# Vesper 0.7.1 · Native CEF
+# Vesper 0.6.2 · Native CEF
 
 Vesper is a lightweight Windows x64 browser built with Rust and Chromium Embedded Framework (CEF). The 2.7 MiB online installer downloads Chromium 158 (verified via embedded SHA-256) with the Windows process sandbox enabled — no Microsoft Edge WebView2 dependency. The interface is in English.
 
-**[Website (e3x4i.cc/vesper)](https://e3x4i.cc/vesper)** · **[Download Vesper 0.7.1](https://github.com/e3x4i/Vesper/releases/tag/v0.7.1)** · [All Releases](https://github.com/e3x4i/Vesper/releases) · [Changelog](CHANGELOG.md) · [Benchmarks](COMPARISON.md) · [MIT License](LICENSE)
+**[Website (e3x4i.cc/vesper)](https://e3x4i.cc/vesper)** · **[Download Vesper 0.6.2](https://github.com/e3x4i/Vesper/releases/tag/v0.6.2)** · [All Releases](https://github.com/e3x4i/Vesper/releases) · [Changelog](CHANGELOG.md) · [Benchmarks](COMPARISON.md) · [MIT License](LICENSE)
 
-![Vesper home page with the Mist scene](docs/images/home-071.png)
+![Vesper home page with the Mist scene](docs/images/home-062.png)
 
 ## Start Vesper
 
-Run **Vesper-Setup-0.7.1.exe** (`2.68 MiB`). The native Win32 online installer downloads `Vesper-0.7.1-win64.zip` over HTTPS, verifies its SHA-256 checksum, and supports **Install**, **Update** (automatically detecting existing installations while preserving your profile), **Repair**, and **Uninstall**, with custom folder selection (**Change**). An offline/portable zip is also attached to every release.
+Run **Vesper-Setup-0.6.2.exe** (`2.68 MiB`). The native Win32 online installer downloads `Vesper-0.6.2-win64.zip` over HTTPS, verifies its SHA-256 checksum, and supports **Install**, **Update** (automatically detecting existing installations while preserving your profile), **Repair**, and **Uninstall**, with custom folder selection (**Change**). An offline/portable zip is also attached to every release.
 
 Click **+** to open a new tab or drag tabs left/right to reorder them. Both the top address bar and start-page search show recent searches and visited sites with translucent inline autocomplete (**Tab** / **→** to complete, **↓** / **↑** to pick). Right-click a shortcut to edit it or middle-click to open it in a new tab.
 
-![Vesper smart search suggestions and inline autocomplete](docs/images/search-071.png)
+![Vesper smart search suggestions and inline autocomplete](docs/images/search-062.png)
 
 ## Make it yours
 
 Press **Ctrl+,** (or open the Vesper dropdown menu) to open the redesigned Settings.
 
-![Redesigned Appearance settings with 4 themes, icon packs, and accent colors](docs/images/appearance-071.png)
+![Redesigned Appearance settings with 4 themes, icon packs, and accent colors](docs/images/appearance-062.png)
 
 - **4 Themes (2 Dark · 2 Light)** — Choose **Graphite**, **Obsidian**, **Cloud**, or **Alabaster**, set a custom hex accent color, and pick **Fluent**, **Minimal Line**, or **Soft Bold** toolbar icons.
 - **4 Animated Start-Page Scenes** — Switch between **Mist** (dark), **Ember** (dark, glowing embers & snow), **Paper** (light, floating petals), and **Veil** (light, drifting mist & birds), or import your own PNG, JPG, JPEG, GIF, or WebP.
@@ -26,7 +26,7 @@ Press **Ctrl+,** (or open the Vesper dropdown menu) to open the redesigned Setti
 
 | Ember · Obsidian Dark | Paper · Cloud Light | Veil · Alabaster Light |
 | :---: | :---: | :---: |
-| ![Ember](docs/images/ember-071.png) | ![Paper](docs/images/paper-071.png) | ![Veil](docs/images/veil-071.png) |
+| ![Ember](docs/images/ember-062.png) | ![Paper](docs/images/paper-062.png) | ![Veil](docs/images/veil-062.png) |
 
 ## Password Manager & Privacy
 
@@ -34,7 +34,7 @@ Press **Ctrl+,** (or open the Vesper dropdown menu) to open the redesigned Setti
 - **Everyday Browser Essentials** — **Find in page** (`Ctrl+F` with live match counter), **Incognito window** (`Ctrl+Shift+N`, temporary profile deleted on exit), **Drag & Drop tab reordering**, **Chrome / Edge bookmark importer**, enhanced **Downloads** (`Open` / `Show in folder` + active progress), floating native Win32 popups that never pause active video/tabs, and background GitHub release update check.
 - **Privacy & Security** — Windows DPAPI profile encryption, Windows Hello browser lock, HTTPS-Only mode, BiDi URL spoofing protection, built-in AdBlock & Tracker blocking (`Basic / Balanced / Strict` + DNT / Sec-GPC), risky executable download guard, and per-session site permission controls.
 
-![Vesper Password Manager protected by Windows Hello](docs/images/passwords-071.png)
+![Vesper Password Manager protected by Windows Hello](docs/images/passwords-062.png)
 
 ## Keep tabs ready
 
@@ -86,4 +86,4 @@ Use Windows x64, Rust stable (MSVC), Visual Studio C++ Build Tools with the Wind
 .\build.ps1 -Bench -Runs smoke,saver,saver50
 ```
 
-The browser runs from `.stage\VesperCEF.exe`. The installer is written to `dist\Vesper-Setup-0.7.1.exe`. See [the benchmark report](COMPARISON.md) for measured RAM results.
+The browser runs from `.stage\VesperCEF.exe`. The installer is written to `dist\Vesper-Setup-0.6.2.exe`. See [the benchmark report](COMPARISON.md) for measured RAM results.

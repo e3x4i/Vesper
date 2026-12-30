@@ -1,6 +1,6 @@
 # Vesper changelog
 
-## [0.7.1] - 2026-12-30
+## [0.6.2] - 2026-12-30
 
 ### Added
 - **Smart Omnibox & Start-Page Search Suggestions**: Recent search queries and visited/bookmarked sites appear in both the top address bar (floating over live pages via native Win32 popup) and the start-page search box, with translucent inline autocomplete (`Tab` / `→` to complete, `↓` / `↑` to navigate, `Enter` to open, one-click delete).
