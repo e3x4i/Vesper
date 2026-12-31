@@ -9,6 +9,8 @@ extern "C" {
     pub fn vesper_cef_set_shell_assets(
         html: *const c_char,
         html_len: usize,
+        script: *const c_char,
+        script_len: usize,
         builtin_dir: *const c_char,
         local_dir: *const c_char,
     );
@@ -41,6 +43,15 @@ extern "C" {
         h: c_int,
         visible: c_int,
     );
+    pub fn vesper_cef_set_shell_hole(
+        full_w: c_int,
+        full_h: c_int,
+        hx: c_int,
+        hy: c_int,
+        hw: c_int,
+        hh: c_int,
+        enable: c_int,
+    );
     pub fn vesper_cef_focus(tab_id: u64);
     pub fn vesper_cef_close_tab(tab_id: u64);
     pub fn vesper_cef_nav_cmd(tab_id: u64, cmd: c_int);
@@ -49,6 +60,7 @@ extern "C" {
     pub fn vesper_cef_find(tab_id: u64, text_utf8: *const c_char, forward: c_int, find_next: c_int);
     pub fn vesper_cef_stop_find(tab_id: u64);
     pub fn vesper_cef_clear_cookies();
+    pub fn vesper_cef_download_cmd(dl_id: u32, cmd: c_int);
     pub fn vesper_cef_open_count() -> c_int;
     pub fn vesper_cef_close_all();
     pub fn vesper_cef_do_work();

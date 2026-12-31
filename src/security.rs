@@ -78,6 +78,120 @@ static BLOCK_NOTIFY: AtomicBool = AtomicBool::new(false);
 static TRACKING_LEVEL: AtomicU8 = AtomicU8::new(1);
 static ACTIVE_TAB_ID: AtomicU64 = AtomicU64::new(0);
 
+use std::sync::{OnceLock, RwLock};
+static HOTKEYS: OnceLock<RwLock<Vec<(u8, i32, &'static str)>>> = OnceLock::new();
+static OVERRIDDEN_CMDS: OnceLock<RwLock<Vec<&'static str>>> = OnceLock::new();
+
+fn known_cmd(k: &str) -> Option<&'static str> {
+    match k {
+        "add" => Some("add"),
+        "close" => Some("close"),
+        "reopen" => Some("reopen"),
+        "incognito" => Some("incognito"),
+        "find" => Some("find"),
+        "address" => Some("address"),
+        "history" => Some("history"),
+        "downloads" => Some("downloads"),
+        "bookmark" => Some("bookmark"),
+        "favorites" => Some("favorites"),
+        "bookmarks_bar" => Some("bookmarks_bar"),
+        "tabs_search" => Some("tabs_search"),
+        "sidebar_compact" => Some("sidebar_compact"),
+        "reload" => Some("reload"),
+        "hard" => Some("hard"),
+        "home" => Some("home"),
+        "full" => Some("full"),
+        "settings" => Some("settings"),
+        "back" => Some("back"),
+        "forward" => Some("forward"),
+        "next" => Some("next"),
+        "prev" => Some("prev"),
+        _ => None,
+    }
+}
+
+fn parse_vk(key: &str) -> Option<i32> {
+    let k = key.trim().to_ascii_uppercase();
+    if k.len() == 1 {
+        let b = k.as_bytes()[0];
+        if b.is_ascii_alphanumeric() {
+            return Some(b as i32);
+        }
+        return match b {
+            b',' => Some(188),
+            b'.' => Some(190),
+            b'/' => Some(191),
+            b';' => Some(186),
+            b'[' => Some(219),
+            b']' => Some(221),
+            b'-' => Some(189),
+            b'=' | b'+' => Some(187),
+            _ => None,
+        };
+    }
+    if let Some(rest) = k.strip_prefix('F') {
+        if let Ok(n) = rest.parse::<i32>() {
+            if (1..=12).contains(&n) {
+                return Some(111 + n);
+            }
+        }
+    }
+    match k.as_str() {
+        "TAB" => Some(9),
+        "SPACE" => Some(32),
+        "HOME" => Some(36),
+        "LEFT" | "ARROWLEFT" => Some(37),
+        "UP" | "ARROWUP" => Some(38),
+        "RIGHT" | "ARROWRIGHT" => Some(39),
+        "DOWN" | "ARROWDOWN" => Some(40),
+        "PAGEUP" => Some(33),
+        "PAGEDOWN" => Some(34),
+        "ESC" | "ESCAPE" => Some(27),
+        _ => None,
+    }
+}
+
+pub fn sync_hotkeys(map: &std::collections::BTreeMap<String, String>) {
+    let mut parsed = Vec::new();
+    let mut overridden = Vec::new();
+    for (cmd_name, combo) in map {
+        let Some(cmd) = known_cmd(cmd_name) else { continue };
+        let mut mods = 0u8;
+        let mut vk = None;
+        for part in combo.split('+') {
+            match part.trim().to_ascii_lowercase().as_str() {
+                "ctrl" | "control" => mods |= 1,
+                "shift" => mods |= 2,
+                "alt" => mods |= 4,
+                other => vk = parse_vk(other),
+            }
+        }
+        if let Some(code) = vk {
+            parsed.push((mods, code, cmd));
+            overridden.push(cmd);
+        }
+    }
+    if let Ok(mut w) = HOTKEYS.get_or_init(|| RwLock::new(Vec::new())).write() {
+        *w = parsed;
+    }
+    if let Ok(mut w) = OVERRIDDEN_CMDS.get_or_init(|| RwLock::new(Vec::new())).write() {
+        *w = overridden;
+    }
+}
+
+pub fn match_custom_hotkey(ctrl: bool, shift: bool, alt: bool, vk: i32) -> Option<&'static str> {
+    let mods = (ctrl as u8) | ((shift as u8) << 1) | ((alt as u8) << 2);
+    let r = HOTKEYS.get()?.read().ok()?;
+    r.iter().find(|&&(m, k, _)| m == mods && k == vk).map(|&(_, _, c)| c)
+}
+
+pub fn is_hotkey_overridden(cmd: &str) -> bool {
+    OVERRIDDEN_CMDS
+        .get()
+        .and_then(|l| l.read().ok())
+        .is_some_and(|v| v.contains(&cmd))
+}
+
 pub fn sync_flags(o: &crate::profile::Options) {
     HTTPS_ONLY.store(o.https_only, Ordering::Relaxed);
     ADBLOCK.store(o.adblock, Ordering::Relaxed);
@@ -88,6 +202,7 @@ pub fn sync_flags(o: &crate::profile::Options) {
     BLOCK_GEO.store(o.block_geo, Ordering::Relaxed);
     BLOCK_NOTIFY.store(o.block_notify, Ordering::Relaxed);
     TRACKING_LEVEL.store(o.tracking_level, Ordering::Relaxed);
+    sync_hotkeys(&o.hotkeys);
 }
 
 pub fn set_active_tab(id: u64) {

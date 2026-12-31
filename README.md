@@ -1,14 +1,20 @@
-# Vesper 0.6.3 · Native CEF
+# Vesper 0.6.4 · Native CEF
 
 Vesper is a lightweight Windows x64 browser built with Rust and Chromium Embedded Framework (CEF). The 2.7 MiB online installer downloads Chromium 158 (verified via embedded SHA-256) with the Windows process sandbox enabled — no Microsoft Edge WebView2 dependency. The interface is in English.
 
-**[Website (e3x4i.cc/vesper)](https://e3x4i.cc/vesper)** · **[Download Vesper 0.6.3](https://github.com/e3x4i/Vesper/releases/tag/v0.6.3)** · [All Releases](https://github.com/e3x4i/Vesper/releases) · [Changelog](CHANGELOG.md) · [Benchmarks](COMPARISON.md) · [MIT License](LICENSE)
+**[Website (e3x4i.cc/vesper)](https://e3x4i.cc/vesper)** · **[Download Vesper 0.6.4](https://github.com/e3x4i/Vesper/releases/tag/v0.6.4)** · [All Releases](https://github.com/e3x4i/Vesper/releases) · [Changelog](CHANGELOG.md) · [Benchmarks](COMPARISON.md) · [MIT License](LICENSE)
 
 ![Vesper home page with the Mist scene](docs/images/home-063.png)
 
+## New in 0.6.4
+
+- Open **Settings → Appearance → Navigation layout** to try **Zen Sidebar**. Press **Ctrl+Alt+S** for compact mode. Right-click a tab to add a site to Essentials.
+- Search Settings for **Toolbar icons**, **Clock position** or a specific keyboard shortcut. Edit matching controls directly. Settings now opens over a lightly blurred live page.
+- Rebind keys in **Settings → Shortcuts**, import a CSV into the unlocked password vault and manage active transfers from the Downloads panel.
+
 ## Start Vesper
 
-Run **Vesper-Setup-0.6.3.exe** (`2.68 MiB`). The native Win32 online installer downloads `Vesper-0.6.3-win64.zip` over HTTPS, verifies its SHA-256 checksum, and supports **Install**, **Update** (automatically detecting existing installations while preserving your profile), **Repair**, and **Uninstall**, with custom folder selection (**Change**). An offline/portable zip is also attached to every release.
+Run **Vesper-Setup-0.6.4.exe** (`2.68 MiB`). The native Win32 online installer downloads `Vesper-0.6.4-win64.zip` over HTTPS, verifies its SHA-256 checksum, and supports **Install**, **Update** (automatically detecting existing installations while preserving your profile), **Repair**, and **Uninstall**, with custom folder selection (**Change**). An offline/portable zip is also attached to every release.
 
 Click **+** to open a new tab or drag tabs left/right to reorder them. Both the top address bar and start-page search show recent searches and visited sites with translucent inline autocomplete (**Tab** / **→** to complete, **↓** / **↑** to pick). Right-click a shortcut to edit it or middle-click to open it in a new tab.
 
@@ -44,8 +50,7 @@ Right-click a tab to pin it. Pinned tabs stay compact on the left and are protec
 
 | Mode | Normal inactivity limit | At 85% system memory use or higher |
 | --- | --- | --- |
-| Off | No automatic pause or unload | Same |
-| Freeze | Pauses background scripts | Same |
+| Off | No automatic unloading | Same |
 | Moderate | Unload after 60 minutes | 15 minutes |
 | **Balanced (default)** | **Unload after 30 minutes** | **5 minutes** |
 | Maximum | Unload after 10 minutes | 1 minute |
@@ -69,6 +74,7 @@ Vesper runs a fail-closed DOM probe (`eligible.js`) before unloading a backgroun
 | Zoom in / out / reset | Ctrl+Plus / Ctrl+Minus / Ctrl+0 |
 | Full screen | F11 |
 | Open settings | Ctrl+, |
+| Toggle compact Zen Sidebar | Ctrl+Alt+S |
 
 ## Local data
 
@@ -80,7 +86,7 @@ Use Windows x64, Rust stable (MSVC), Visual Studio C++ Build Tools with the Wind
 
 1. Extract the [cef.sdk 158.0.7 NuGet package](https://www.nuget.org/packages/cef.sdk/158.0.7) into `.build\cef_sdk`. Check for `CEF\include` and `CEF\x64\release\libcef.lib` inside it.
 2. Place the matching Windows x64 CEF runtime and resources in `.build\cef-runtime`. The files listed in `$nativeFiles` in [build.ps1](build.ps1), including `CEF-LICENSE.txt`, go directly in that folder. Include `locales\en-US.pak`.
-3. Run PowerShell from the repository root:
+3. Place the CEF sandbox launcher in `.build\cef_bootstrap\bootstrap.exe`. Set `VESPER_CEF_RUNTIME` to the absolute path of `.build\cef-runtime` and `CARGO_HOME` to your populated offline Cargo cache. Run PowerShell from the repository root:
 
 ```powershell
 .\build.ps1 -Check
@@ -88,4 +94,4 @@ Use Windows x64, Rust stable (MSVC), Visual Studio C++ Build Tools with the Wind
 .\build.ps1 -Bench -Runs smoke,saver,saver50
 ```
 
-The browser runs from `.stage\VesperCEF.exe`. The installer is written to `dist\Vesper-Setup-0.6.3.exe`. See [the benchmark report](COMPARISON.md) for measured RAM results.
+The browser runs from `.stage\VesperCEF.exe`. The installer is written to `dist\Vesper-Setup-0.6.4.exe`. See [the benchmark report](COMPARISON.md) for measured RAM results.

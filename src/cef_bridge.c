@@ -59,6 +59,8 @@ static VesperCefCallback g_cb = NULL;
 static VesperPolicyCallback g_policy = NULL;
 static VesperKeyCallback g_key = NULL;
 
+static const char* shell_script;
+static size_t shell_script_len;
 static char* g_shell_html = NULL;
 static size_t g_shell_html_len = 0;
 static char g_builtin_dir[MAX_PATH] = {0};
@@ -469,6 +471,18 @@ static void CEF_CALLBACK on_media_access_change(
     browser->base.release(&browser->base);
 }
 
+static void CEF_CALLBACK on_fullscreen_mode_change(
+    cef_display_handler_t* self,
+    cef_browser_t* browser,
+    int fullscreen
+) {
+    TabClient* c = SUB_TO_CLIENT(self, display);
+    if (!c->is_shell && g_cb) {
+        g_cb(c->tab_id, 15, fullscreen ? "1" : "0");
+    }
+    browser->base.release(&browser->base);
+}
+
 // Keyboard shortcuts
 static int CEF_CALLBACK on_pre_key_event(
     cef_keyboard_handler_t* self,
@@ -614,6 +628,19 @@ static cef_return_value_t CEF_CALLBACK on_before_resource_load(
     return ret;
 }
 
+static int trusted_ui_post(cef_request_t* request, cef_frame_t* frame) {
+    if (!frame || !frame->is_main(frame)) return 0;
+    char* method = cef_userfree_to_utf8(request->get_method(request));
+    cef_string_t key;
+    utf8_to_cef("Origin", &key);
+    char* origin = cef_userfree_to_utf8(request->get_header_by_name(request, &key));
+    cef_string_clear(&key);
+    int ok = method && !strcmp(method, "POST") && origin && !strcmp(origin, "https://vesper.internal");
+    free(origin);
+    free(method);
+    return ok;
+}
+
 static cef_resource_handler_t* CEF_CALLBACK get_resource_handler(
     cef_resource_request_handler_t* self,
     cef_browser_t* browser,
@@ -637,6 +664,10 @@ static cef_resource_handler_t* CEF_CALLBACK get_resource_handler(
 
             if (strcmp(clean, "index.html") == 0) {
                 out = make_mem_resource(g_shell_html, g_shell_html_len, "text/html", 200);
+            } else if (!strcmp(clean, "view.js")) {
+                out = make_mem_resource(shell_script, shell_script_len, "application/javascript", 200);
+            } else if (!strcmp(clean, "ipc") && !trusted_ui_post(request, frame)) {
+                out = make_mem_resource("", 0, "text/plain", 403);
             } else if (strcmp(clean, "ipc") == 0) {
                 cef_post_data_t* pd = request->get_post_data(request);
                 if (pd) {
@@ -681,6 +712,17 @@ static cef_resource_handler_t* CEF_CALLBACK get_resource_handler(
 }
 
 // Download
+static int CEF_CALLBACK can_download(
+    cef_download_handler_t* self,
+    cef_browser_t* browser,
+    const cef_string_t* url,
+    const cef_string_t* request_method
+) {
+    (void)self; (void)url; (void)request_method;
+    if (browser) browser->base.release(&browser->base);
+    return 1;
+}
+
 static int CEF_CALLBACK on_before_download(
     cef_download_handler_t* self,
     cef_browser_t* browser,
@@ -695,15 +737,129 @@ static int CEF_CALLBACK on_before_download(
         blocked = g_policy(c->tab_id, 3, name) != 0;
     }
     if (!blocked && callback) {
-        cef_string_t empty;
-        memset(&empty, 0, sizeof(empty));
-        callback->cont(callback, &empty, 1);
+        wchar_t dir[MAX_PATH];
+        wchar_t full[MAX_PATH * 2];
+        DWORD n = GetEnvironmentVariableW(L"USERPROFILE", dir, MAX_PATH - 16);
+        if (n > 0 && n < MAX_PATH - 16) {
+            wcscat(dir, L"\\Downloads");
+            CreateDirectoryW(dir, NULL);
+            // Sanitize suggested filename
+            wchar_t safe[256];
+            size_t si = 0;
+            if (suggested_name && suggested_name->str && suggested_name->length > 0) {
+                for (size_t i = 0; i < suggested_name->length && si < 240; i++) {
+                    wchar_t ch = (wchar_t)suggested_name->str[i];
+                    if (ch < 32 || ch == L'\\' || ch == L'/' || ch == L':' || ch == L'*' ||
+                        ch == L'?' || ch == L'"' || ch == L'<' || ch == L'>' || ch == L'|') {
+                        ch = L'_';
+                    }
+                    safe[si++] = ch;
+                }
+            }
+            if (si == 0) {
+                wcscpy(safe, L"download.bin");
+            } else {
+                safe[si] = 0;
+            }
+            // Split stem and extension for deduplication
+            wchar_t* dot = wcsrchr(safe, L'.');
+            wchar_t stem[256];
+            wchar_t ext[64];
+            if (dot && dot != safe && wcslen(dot) < 60) {
+                size_t slen = (size_t)(dot - safe);
+                wcsncpy(stem, safe, slen);
+                stem[slen] = 0;
+                wcscpy(ext, dot);
+            } else {
+                wcscpy(stem, safe);
+                ext[0] = 0;
+            }
+            _snwprintf(full, MAX_PATH * 2 - 1, L"%s\\%s%s", dir, stem, ext);
+            full[MAX_PATH * 2 - 1] = 0;
+            for (int k = 1; k < 200 && GetFileAttributesW(full) != INVALID_FILE_ATTRIBUTES; k++) {
+                _snwprintf(full, MAX_PATH * 2 - 1, L"%s\\%s (%d)%s", dir, stem, k, ext);
+                full[MAX_PATH * 2 - 1] = 0;
+            }
+            cef_string_t dest;
+            memset(&dest, 0, sizeof(dest));
+            cef_string_from_wide(full, wcslen(full), &dest);
+            callback->cont(callback, &dest, 0);
+            cef_string_clear(&dest);
+        } else {
+            cef_string_t empty;
+            memset(&empty, 0, sizeof(empty));
+            callback->cont(callback, &empty, 1);
+        }
     }
     free(name);
     if (callback) callback->base.release(&callback->base);
     if (item) item->base.release(&item->base);
     if (browser) browser->base.release(&browser->base);
     return 1;
+}
+
+// Active download callbacks (UI thread only)
+typedef struct ActiveDl {
+    uint32_t id;
+    int paused;
+    cef_download_item_callback_t* cb;
+} ActiveDl;
+
+static ActiveDl g_dls[16];
+
+static void dl_store_cb(uint32_t id, cef_download_item_callback_t* cb, int finished) {
+    for (int i = 0; i < 16; i++) {
+        if (g_dls[i].id == id) {
+            if (g_dls[i].cb) {
+                g_dls[i].cb->base.release(&g_dls[i].cb->base);
+                g_dls[i].cb = NULL;
+            }
+            if (finished) {
+                g_dls[i].id = 0;
+                g_dls[i].paused = 0;
+            } else if (cb) {
+                cb->base.add_ref(&cb->base);
+                g_dls[i].cb = cb;
+            }
+            return;
+        }
+    }
+    if (!finished && cb) {
+        for (int i = 0; i < 16; i++) {
+            if (g_dls[i].id == 0) {
+                g_dls[i].id = id;
+                g_dls[i].paused = 0;
+                cb->base.add_ref(&cb->base);
+                g_dls[i].cb = cb;
+                return;
+            }
+        }
+    }
+}
+
+static int dl_is_paused(uint32_t id) {
+    for (int i = 0; i < 16; i++) {
+        if (g_dls[i].id == id) return g_dls[i].paused;
+    }
+    return 0;
+}
+
+void vesper_cef_download_cmd(uint32_t dl_id, int cmd) {
+    for (int i = 0; i < 16; i++) {
+        if (g_dls[i].id == dl_id && g_dls[i].cb) {
+            if (cmd == 0) {
+                g_dls[i].cb->cancel(g_dls[i].cb);
+                g_dls[i].paused = 0;
+            } else if (cmd == 1) {
+                g_dls[i].cb->pause(g_dls[i].cb);
+                g_dls[i].paused = 1;
+            } else if (cmd == 2) {
+                g_dls[i].cb->resume(g_dls[i].cb);
+                g_dls[i].paused = 0;
+            }
+            return;
+        }
+    }
 }
 
 static void CEF_CALLBACK on_download_updated(
@@ -715,16 +871,22 @@ static void CEF_CALLBACK on_download_updated(
     TabClient* c = SUB_TO_CLIENT(self, download);
     if (item && g_cb) {
         char* path = cef_userfree_to_utf8(item->get_full_path(item));
-        const char* base = path ? strrchr(path, '\\') : NULL;
-        const char* name = base ? base + 1 : (path && path[0] ? path : "File");
-        const char* st = item->is_complete(item) ? "Completed"
-            : item->is_canceled(item) ? "Canceled"
-            : item->is_interrupted(item) ? "Interrupted"
-            : "Downloading";
-        int pct = item->is_complete(item) ? 100 : item->get_percent_complete(item);
-        char msg[1024];
-        snprintf(msg, sizeof(msg), "%s|%s|%d|%s", name, st, pct, path ? path : "");
-        g_cb(c->tab_id, 7, msg);
+        uint32_t dl_id = item->get_id(item);
+        int done = item->is_complete(item) || item->is_canceled(item) || item->is_interrupted(item);
+        dl_store_cb(dl_id, callback, done);
+        if (path && path[0]) {
+            const char* base = strrchr(path, '\\');
+            const char* name = base ? base + 1 : path;
+            const char* st = item->is_complete(item) ? "Completed"
+                : item->is_canceled(item) ? "Canceled"
+                : item->is_interrupted(item) ? "Interrupted"
+                : dl_is_paused(dl_id) ? "Paused"
+                : "Downloading";
+            int pct = item->is_complete(item) ? 100 : item->get_percent_complete(item);
+            char msg[1024];
+            snprintf(msg, sizeof(msg), "%u|%s|%s|%d|%s", dl_id, name, st, pct, path);
+            g_cb(c->tab_id, 7, msg);
+        }
         free(path);
     }
     if (callback) callback->base.release(&callback->base);
@@ -989,6 +1151,7 @@ static TabClient* create_tab_client(uint64_t tab_id, int is_shell) {
     c->display.on_favicon_urlchange = on_favicon_urlchange;
     c->display.on_console_message = on_console_message;
     c->display.on_media_access_change = on_media_access_change;
+    c->display.on_fullscreen_mode_change = on_fullscreen_mode_change;
 
     c->keyboard.base.size = sizeof(cef_keyboard_handler_t);
     c->keyboard.base.add_ref = kb_add_ref; c->keyboard.base.release = kb_release;
@@ -1015,6 +1178,7 @@ static TabClient* create_tab_client(uint64_t tab_id, int is_shell) {
     c->download.base.size = sizeof(cef_download_handler_t);
     c->download.base.add_ref = dl_add_ref; c->download.base.release = dl_release;
     c->download.base.has_one_ref = dl_one; c->download.base.has_at_least_one_ref = dl_any;
+    c->download.can_download = can_download;
     c->download.on_before_download = on_before_download;
     c->download.on_download_updated = on_download_updated;
 
@@ -1040,7 +1204,9 @@ static TabClient* create_tab_client(uint64_t tab_id, int is_shell) {
 
 // ---------- Public bridge API ----------
 
-void vesper_cef_set_shell_assets(const char* html, size_t html_len, const char* builtin_dir, const char* local_dir) {
+void vesper_cef_set_shell_assets(const char* html, size_t html_len, const char* script, size_t script_len, const char* builtin_dir, const char* local_dir) {
+    shell_script = script;
+    shell_script_len = script_len;
     free(g_shell_html);
     g_shell_html = (char*)malloc(html_len + 1);
     if (g_shell_html) {
@@ -1125,6 +1291,7 @@ int vesper_cef_create_tab(uint64_t tab_id, int is_shell, void* parent_hwnd, int 
     TabClient* client = create_tab_client(tab_id, is_shell);
     int ok = cef_browser_host_create_browser(&info, &client->client, &url, &bset, NULL, NULL);
     cef_string_clear(&url);
+    if (!ok) slot->alive = 0;
     return ok;
 }
 
@@ -1174,8 +1341,32 @@ void vesper_cef_resize(uint64_t tab_id, int x, int y, int w, int h, int visible)
         cef_browser_host_t* host = slot->browser->get_host(slot->browser);
         if (host) {
             host->was_hidden(host, visible ? 0 : 1);
+            if (visible) {
+                host->was_resized(host);
+            }
             host->base.release(&host->base);
         }
+    }
+}
+
+void vesper_cef_set_shell_hole(int full_w, int full_h, int hx, int hy, int hw, int hh, int enable) {
+    TabSlot* slot = find_slot(0);
+    if (!slot || !slot->hwnd) return;
+    if (!enable || hw <= 0 || hh <= 0) {
+        SetWindowRgn(slot->hwnd, NULL, TRUE);
+        return;
+    }
+    HRGN r_full = CreateRectRgn(0, 0, full_w > 1 ? full_w : 1, full_h > 1 ? full_h : 1);
+    HRGN r_hole = CreateRectRgn(hx, hy, hx + hw, hy + hh);
+    if (r_full && r_hole) {
+        CombineRgn(r_full, r_full, r_hole, RGN_DIFF);
+        DeleteObject(r_hole);
+        if (!SetWindowRgn(slot->hwnd, r_full, TRUE)) {
+            DeleteObject(r_full);
+        }
+    } else {
+        if (r_full) DeleteObject(r_full);
+        if (r_hole) DeleteObject(r_hole);
     }
 }
 

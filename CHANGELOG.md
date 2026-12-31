@@ -1,5 +1,28 @@
 # Vesper changelog
 
+## [0.6.4] - 2026-12-31
+
+### What's new
+
+- **Zen Sidebar.** Choose Top Bar or Zen Sidebar in Settings → Appearance → Navigation layout. Switch between full and compact views with **Ctrl+Alt+S**, browse recent history and clear inactive unpinned tabs in one click.
+- **Essentials.** Right-click a tab to keep up to 12 favorite sites at the top of the sidebar, separate from open tabs.
+- **Search individual settings.** Press **Ctrl+,** and type `navigation layout`, `browser theme`, `toolbar icons` or a shortcut. Matching controls stay editable right in the results.
+- **Live settings window.** A light blur keeps the current page visible behind Settings without pausing it. Opening the window, switching sections and changing toggles now have optional animations.
+- **Custom keyboard shortcuts.** Rebind browser commands in Settings → Shortcuts. Reset one shortcut with Backspace while recording or restore all defaults.
+- **Downloads.** Follow progress in the toolbar panel, pause, resume or cancel a transfer, clear finished entries or delete a downloaded file. A short animation points to the Downloads button when a transfer starts.
+- **Quick panels.** History, bookmarks and downloads open next to their toolbar or sidebar buttons. Remove individual history entries and bookmarks directly from the panels.
+- **Password import.** Import compatible CSV files from the unlocked password vault. Vesper checks site addresses before saving entries.
+
+### Fixes
+
+- **Settings and navigation.** Fixed the first-open layout jump, missing transitions and switches that snapped into place. The shield opens Privacy & Security, Esc dismisses the front panel first and leaving Shortcuts stops key capture.
+- **Tabs.** Fixed drag targets around pinned tabs and closed Chromium instances that finished starting after their tabs had already been removed.
+- **Search and input.** Fixed stale results and missing focus after settings changes, improved shortcut handling across keyboard layouts and prevented duplicate submissions from the address bar.
+- **Passwords.** The vault list now loads metadata only. Revealed passwords hide after 30 seconds or when leaving the section. Fill checks the active HTTPS site before entering credentials.
+- **Browser commands and files.** Restricted internal commands to the browser interface, tightened script loading rules and checked download identifiers and file paths before deletion.
+- **Appearance and motion.** Fixed icon fallbacks, invalid accent color input and compact layouts. Reduced unnecessary tab layout work and background animation updates. Interface effects respect reduced motion.
+- **Memory Saver.** Removed the unavailable Freeze option from the selector. Choose Balanced for automatic unloading of inactive tabs.
+
 ## [0.6.3] - 2026-12-30
 
 ### Added

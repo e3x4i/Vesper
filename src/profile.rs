@@ -46,6 +46,9 @@ pub struct Options {
     pub engine: u8,
     pub clock: bool,
     pub bookmarks_bar: bool,
+    pub sidebar: bool,
+    pub sidebar_compact: bool,
+    pub floating_search: bool,
     pub motion: bool,
     pub character: bool,
     pub weather: bool,
@@ -69,6 +72,7 @@ pub struct Options {
     pub block_mic: bool,
     pub block_geo: bool,
     pub block_notify: bool,
+    pub hotkeys: std::collections::BTreeMap<String, String>,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -83,6 +87,9 @@ impl Default for Options {
             engine: 0,
             clock: true,
             bookmarks_bar: false,
+            sidebar: true,
+            sidebar_compact: false,
+            floating_search: true,
             motion: true,
             character: true,
             weather: true,
@@ -106,6 +113,7 @@ impl Default for Options {
             block_mic: false,
             block_geo: false,
             block_notify: false,
+            hotkeys: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -162,6 +170,7 @@ pub struct Profile {
     pub shortcuts: Vec<Link>,
     pub history: Vec<Link>,
     pub favorites: Vec<Link>,
+    pub essentials: Vec<Link>,
     pub searches: Vec<String>,
     pub notes: String,
     pub tabs: Vec<Link>,
@@ -179,6 +188,12 @@ impl Default for Profile {
             ],
             history: vec![],
             favorites: vec![],
+            essentials: vec![
+                Link::new("YouTube", "https://www.youtube.com/"),
+                Link::new("GitHub", "https://github.com/"),
+                Link::new("Discord", "https://discord.com/app"),
+                Link::new("Gmail", "https://mail.google.com/"),
+            ],
             searches: vec![],
             tabs: vec![],
             notes: String::new(),

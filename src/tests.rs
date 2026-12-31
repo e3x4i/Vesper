@@ -199,3 +199,24 @@ fn vault_dpapi_themes_and_search_pos() {
     assert_eq!(loaded[0].password, "SuperSecretPassword!99");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn vault_list_contains_metadata_only() {
+    let entry = profile::VaultEntry {
+        id: 42, site: "example.org".into(), username: "test".into(),
+        password: "fixture-only".into(), updated: 0,
+    };
+    let summary = crate::vault_summary(&entry);
+    assert_eq!(summary["id"], 42);
+    assert!(summary.get("password").is_none());
+    assert!(!summary.to_string().contains("fixture-only"));
+}
+
+#[test]
+fn vault_fill_requires_matching_https_site() {
+    for url in ["http://example.org", "https://unrelated.test", "https://example.org.invalid"] {
+        assert!(crate::fill_origin("example.org", url).is_none());
+    }
+    assert_eq!(crate::fill_origin("example.org", "https://example.org/login").as_deref(), Some("https://example.org"));
+    assert!(crate::fill_origin("example.org", "https://www.example.org").is_some());
+}

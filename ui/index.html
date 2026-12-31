@@ -1,14 +1,18 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://vesper.internal; img-src data: https: https://vesper.internal; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://vesper.internal; img-src data: https: https://vesper.internal; base-uri 'none'; form-action 'none'">
 <title>Vesper</title><style>/*STYLE*/</style></head>
 <body>
 <div id="frame">
 <div id="topbar">
 <header id="caption">
+<button id="zenToggle" data-act="sidebar_compact" title="Collapse / expand sidebar   Ctrl+Alt+S" hidden>&#xe8a0;</button>
+<div id="ztopNav" hidden></div>
+<div id="zdragL" class="zdrag" hidden></div>
+<div id="ztopUrl" hidden></div>
 <button data-act="home" class="brand" title="Home"></button>
 <div id="strip"></div>
-<button data-act="add" title="New tab   Ctrl+T">&#xe710;</button><div id="drag"></div><span id="incog" hidden>Incognito</span><span id="verpill">0.6.3</span>
+<button data-act="add" title="New tab   Ctrl+T">&#xe710;</button><div id="drag"></div><div id="ztopRight" hidden></div><span id="incog" hidden>Incognito</span><span id="verpill">{{VERSION}}</span>
 <button data-act="min" title="Minimize">&#xe921;</button><button data-act="max" title="Maximize"></button><button data-act="exit" title="Close">&#xe8bb;</button>
 </header>
 <nav>
@@ -19,6 +23,7 @@
 <div id="bmbar" hidden></div>
 <div id="findbar" hidden><input id="findInput" placeholder="Find in page…" autocomplete="off" spellcheck="false"><span id="findCount">0 / 0</span><button id="findPrev" title="Previous   Shift+Enter">&#xe70e;</button><button id="findNext" title="Next   Enter">&#xe70d;</button><button id="findClose" title="Close   Esc">&#xe8bb;</button></div>
 </div>
+<aside id="zrail" hidden><div id="zessentials"></div><div id="zsep"><span></span><button data-act="clear_tabs" title="Close inactive unpinned tabs"><i>&#xe74b;</i>Clear</button></div><div id="znew"></div><div id="ztabs"></div><div id="zhist"></div><div id="zfoot"></div></aside>
 <main>
 <div id="start">
 <div id="scene"><img id="sky" alt=""><canvas id="motion"></canvas><div id="shade"></div></div>
@@ -26,20 +31,23 @@
 <div id="hero"><div id="wordmark"><span class="brand"></span>VESPER</div>
 <div id="band"><button data-act="engine" id="engine"></button><div class="ac-wrap"><div class="ghost" id="queryGhost" aria-hidden="true"></div><input id="query" maxlength="8192" autocomplete="off" spellcheck="false"></div><button id="submit" class="primary" title="Search">&#xe72a;</button><div id="homeSuggest" class="suggest" hidden role="listbox"></div></div>
 <div id="quick"></div></div>
-<div id="bottom"><button id="pause"></button><span></span><button data-act="notes" title="Notes">&#xe70f;</button><button data-act="settings"><i>&#xe9e9;</i>Customize</button></div>
+<div id="bottom"><span></span><button data-act="notes" title="Notes">&#xe70f;</button><button data-act="settings"><i>&#xe9e9;</i>Customize</button></div>
 </div>
-<div id="error" hidden>WebView2 could not start this page.<button data-act="reload" class="primary">Try again</button></div>
+<div id="error" hidden>Chromium could not start this page.<button data-act="reload" class="primary">Try again</button></div>
 <img id="snapshot" hidden alt="">
 </main>
 </div>
 <div id="mask" hidden>
 <section id="settings" hidden role="dialog" aria-label="Settings"><div class="head"><span class="brand"></span>Settings<button data-act="dismiss" title="Close   Esc">&#xe8bb;</button></div>
-<div id="columns"><aside><label><i>&#xe721;</i><input id="filter" placeholder="Search settings"></label><div id="sections"></div><small>Vesper CEF　0.6.3</small></aside><article><h2></h2><div id="options"></div></article></div>
+<div id="columns"><aside><label><i>&#xe721;</i><input id="filter" placeholder="Search settings"></label><div id="sections"></div><small>Vesper CEF {{VERSION}}</small></aside><article><h2></h2><p class="subhead"></p><div id="options"></div></article></div>
 </section>
 <section id="drawer" hidden role="dialog"><div class="head"><span id="heading"></span><button data-act="dismiss" title="Close   Esc">&#xe8bb;</button></div><div id="items"></div></section>
 <section id="menu" hidden role="menu" aria-label="Menu"></section>
 <section id="savecred" hidden role="dialog" aria-label="Save password"></section>
 <section id="omnibox" hidden role="listbox" aria-label="Suggestions"></section>
+<section id="dlpop" hidden role="dialog" aria-label="Downloads"></section>
+<section id="libpop" hidden role="dialog" aria-label="Library"></section>
+<section id="tabmenu" hidden role="menu" aria-label="Tab menu"></section>
 </div>
 <div id="splash" aria-hidden="true"><div class="mark"><span class="brand"></span><b>VESPER</b></div></div>
-<script>/*SCRIPT*/</script></body></html>
+<script src="/view.js"></script></body></html>

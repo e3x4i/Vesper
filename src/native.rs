@@ -56,7 +56,27 @@ pub unsafe fn pick_image(owner: HWND) -> Option<PathBuf> {
     }
 }
 
-pub unsafe fn capture_page_jpg(hwnd: HWND, top: i32, out_path: &std::path::Path) -> bool {
+pub unsafe fn pick_csv(owner: HWND) -> Option<PathBuf> {
+    let mut buf = [0u16; 4096];
+    let filter: Vec<u16> = "CSV files (*.csv)\0*.csv\0All files (*.*)\0*.*\0\0"
+        .encode_utf16()
+        .collect();
+    let mut ofn: OPENFILENAMEW = std::mem::zeroed();
+    ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = filter.as_ptr();
+    ofn.lpstrFile = buf.as_mut_ptr();
+    ofn.nMaxFile = buf.len() as u32;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+    if GetOpenFileNameW(&mut ofn) != 0 {
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(PathBuf::from(String::from_utf16_lossy(&buf[..len])))
+    } else {
+        None
+    }
+}
+
+pub unsafe fn capture_page_jpg(hwnd: HWND, left: i32, top: i32, pad: i32, out_path: &std::path::Path) -> bool {
     use std::sync::OnceLock;
     static GDIPLUS: OnceLock<bool> = OnceLock::new();
     let gp_ok = *GDIPLUS.get_or_init(|| {
@@ -79,8 +99,9 @@ pub unsafe fn capture_page_jpg(hwnd: HWND, top: i32, out_path: &std::path::Path)
     }
     let w = rc.right - rc.left;
     let h = rc.bottom - rc.top;
-    let page_h = h - top;
-    if w <= 0 || page_h <= 0 {
+    let page_w = w - left - pad;
+    let page_h = h - top - pad;
+    if w <= 0 || page_w <= 0 || page_h <= 0 {
         return false;
     }
 
@@ -91,7 +112,7 @@ pub unsafe fn capture_page_jpg(hwnd: HWND, top: i32, out_path: &std::path::Path)
     let full_dc = CreateCompatibleDC(screen_dc);
     let full_bmp = CreateCompatibleBitmap(screen_dc, w, h);
     let crop_dc = CreateCompatibleDC(screen_dc);
-    let crop_bmp = CreateCompatibleBitmap(screen_dc, w, page_h);
+    let crop_bmp = CreateCompatibleBitmap(screen_dc, page_w, page_h);
     if full_dc.is_null() || full_bmp.is_null() || crop_dc.is_null() || crop_bmp.is_null() {
         if !full_bmp.is_null() { DeleteObject(full_bmp as _); }
         if !crop_bmp.is_null() { DeleteObject(crop_bmp as _); }
@@ -117,7 +138,7 @@ pub unsafe fn capture_page_jpg(hwnd: HWND, top: i32, out_path: &std::path::Path)
     let mut saved = false;
     if captured {
         let old_crop = SelectObject(crop_dc, crop_bmp as _);
-        let blt = BitBlt(crop_dc, 0, 0, w, page_h, full_dc, 0, top, SRCCOPY) != 0;
+        let blt = BitBlt(crop_dc, 0, 0, page_w, page_h, full_dc, left, top, SRCCOPY) != 0;
         SelectObject(crop_dc, old_crop);
         if blt {
             let mut gp_bmp: *mut GpBitmap = null_mut();
@@ -206,7 +227,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             send(Event::Layout);
         }
         WM_MOVE => send(Event::PopupBlur),
-        WM_SIZE => send(Event::Layout),
+        WM_SIZE | WM_EXITSIZEMOVE => send(Event::Layout),
         WM_TIMER => send(Event::Timer(w)),
         WM_CLOSE => {
             send(Event::CloseRequest);
@@ -456,6 +477,7 @@ impl Window {
                 SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOSIZE | SWP_NOMOVE,
             );
         }
+        send(Event::Layout);
     }
 }
 
@@ -679,7 +701,7 @@ pub unsafe fn send_url_to_existing(hwnd: HWND, url: &str) {
     SendMessageW(hwnd, WM_COPYDATA, 0, &cd as *const CopyData as isize);
 }
 
-pub unsafe fn copy_to_clipboard(hwnd: HWND, text: &str) {
+pub unsafe fn copy_to_clipboard(hwnd: HWND, text: &str) -> bool {
     #[link(name = "user32")]
     extern "system" {
         fn OpenClipboard(h: HWND) -> i32;
@@ -691,23 +713,26 @@ pub unsafe fn copy_to_clipboard(hwnd: HWND, text: &str) {
     extern "system" {
         fn GlobalAlloc(flags: u32, bytes: usize) -> *mut core::ffi::c_void;
         fn GlobalLock(hmem: *mut core::ffi::c_void) -> *mut u16;
+        fn GlobalFree(hmem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
         fn GlobalUnlock(hmem: *mut core::ffi::c_void) -> i32;
     }
     let w = wide(text);
     if OpenClipboard(hwnd) == 0 {
-        return;
+        return false;
     }
-    EmptyClipboard();
+    let mut copied = false;
     let hmem = GlobalAlloc(0x0002, w.len() * 2); // GMEM_MOVEABLE
     if !hmem.is_null() {
         let ptr = GlobalLock(hmem);
         if !ptr.is_null() {
             std::ptr::copy_nonoverlapping(w.as_ptr(), ptr, w.len());
             GlobalUnlock(hmem);
-            SetClipboardData(13, hmem); // CF_UNICODETEXT
+            copied = EmptyClipboard() != 0 && !SetClipboardData(13, hmem).is_null(); // CF_UNICODETEXT
         }
     }
+    if !copied && !hmem.is_null() { GlobalFree(hmem); }
     CloseClipboard();
+    copied
 }
 
 pub unsafe fn register_default_browser() {
@@ -753,4 +778,172 @@ pub unsafe fn register_default_browser() {
         ) -> isize;
     }
     ShellExecuteW(null_mut(), w!("open"), w!("ms-settings:defaultapps"), null(), null(), 1);
+}
+
+/// Spawns a click-through transparent layered window showing a glowing file icon
+/// that flies along a smooth quadratic Bezier arc from `(sx, sy)` (mouse cursor)
+/// into `(ex, ey)` (the Downloads icon), floating smoothly over live web pages.
+pub fn fly_download_icon(sx: i32, sy: i32, ex: i32, ey: i32, accent_hex: &str) {
+    let ac = accent_hex.trim_start_matches('#');
+    let (ar, ag, ab) = if ac.len() == 6 {
+        (
+            u8::from_str_radix(&ac[0..2], 16).unwrap_or(105),
+            u8::from_str_radix(&ac[2..4], 16).unwrap_or(206),
+            u8::from_str_radix(&ac[4..6], 16).unwrap_or(174),
+        )
+    } else {
+        (105, 206, 174)
+    };
+    std::thread::spawn(move || unsafe {
+        use std::sync::Once;
+        static REG: Once = Once::new();
+        let inst = GetModuleHandleW(null());
+        let cls = w!("VesperFlyDl");
+        REG.call_once(|| {
+            let wc = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: Some(DefWindowProcW),
+                hInstance: inst,
+                lpszClassName: cls,
+                ..std::mem::zeroed()
+            };
+            RegisterClassExW(&wc);
+        });
+        const SZ: i32 = 46;
+        let hwnd = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            cls,
+            w!(""),
+            WS_POPUP,
+            sx - SZ / 2,
+            sy - SZ / 2,
+            SZ,
+            SZ,
+            null_mut(),
+            null_mut(),
+            inst,
+            null(),
+        );
+        if hwnd.is_null() {
+            return;
+        }
+        let screen_dc = GetDC(null_mut());
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        let mut bmi: BITMAPINFO = std::mem::zeroed();
+        bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bmi.bmiHeader.biWidth = SZ;
+        bmi.bmiHeader.biHeight = -SZ;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        let mut bits: *mut std::ffi::c_void = null_mut();
+        let hbmp = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if hbmp.is_null() || bits.is_null() {
+            DeleteDC(mem_dc);
+            ReleaseDC(null_mut(), screen_dc);
+            DestroyWindow(hwnd);
+            return;
+        }
+        let old = SelectObject(mem_dc, hbmp as _);
+        let pixels = std::slice::from_raw_parts_mut(bits as *mut u32, (SZ * SZ) as usize);
+
+        let draw_frame = |pixels: &mut [u32], scale: f32, alpha: f32| {
+            let half = SZ as f32 * 0.5;
+            for py in 0..SZ {
+                for px in 0..SZ {
+                    let x = (px as f32 + 0.5 - half) / scale;
+                    let y = (py as f32 + 0.5 - half) / scale;
+                    // Rounded file card: 26x30 with radius 6
+                    let qx = x.abs() - 7.5;
+                    let qy = y.abs() - 9.5;
+                    let d = (qx.max(0.0).hypot(qy.max(0.0))) + qx.max(qy).min(0.0) - 5.5;
+                    let mut r = 0.0f32;
+                    let mut g = 0.0f32;
+                    let mut b = 0.0f32;
+                    let mut a = 0.0f32;
+                    if d < 5.0 {
+                        // Soft outer accent glow
+                        let glow = ((5.0 - d) / 5.0).clamp(0.0, 1.0);
+                        let ga = glow * glow * 0.38;
+                        r = ar as f32;
+                        g = ag as f32;
+                        b = ab as f32;
+                        a = ga;
+                    }
+                    if d < 0.8 {
+                        let cov = (0.8 - d).clamp(0.0, 1.0);
+                        let border = (d > -1.35) as i32 as f32;
+                        let cr = if border > 0.5 { ar as f32 } else { 24.0 };
+                        let cg = if border > 0.5 { ag as f32 } else { 28.0 };
+                        let cb = if border > 0.5 { ab as f32 } else { 36.0 };
+                        let ca = if border > 0.5 { 0.96 } else { 0.94 };
+                        r = r * (1.0 - cov) + cr * cov;
+                        g = g * (1.0 - cov) + cg * cov;
+                        b = b * (1.0 - cov) + cb * cov;
+                        a = a.max(ca * cov);
+                    }
+                    // Crisp white download arrow inside the file card
+                    let shaft = x.abs() <= 1.35 && y >= -5.5 && y <= 3.5;
+                    let head = y >= 0.5 && y <= 5.5 && x.abs() <= (5.5 - y) + 0.9 && (5.5 - y) - x.abs() <= 2.3;
+                    let tray = y >= 6.4 && y <= 7.8 && x.abs() <= 5.8;
+                    if shaft || head || tray {
+                        r = 250.0;
+                        g = 252.0;
+                        b = 255.0;
+                        a = 1.0;
+                    }
+                    let fa = (a * alpha).clamp(0.0, 1.0);
+                    let pr = (r * fa).round().clamp(0.0, 255.0) as u32;
+                    let pg = (g * fa).round().clamp(0.0, 255.0) as u32;
+                    let pb = (b * fa).round().clamp(0.0, 255.0) as u32;
+                    let pa = (fa * 255.0).round().clamp(0.0, 255.0) as u32;
+                    pixels[(py * SZ + px) as usize] = (pa << 24) | (pr << 16) | (pg << 8) | pb;
+                }
+            }
+        };
+
+        // Control point arched slightly upward for a pleasing Bezier trajectory
+        let cx = (sx + ex) as f32 * 0.5;
+        let cy = (sy.min(ey) as f32) - 90.0;
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let steps = 32;
+        for step in 0..=steps {
+            let t = step as f32 / steps as f32;
+            // Smooth cubic ease-in-out
+            let e = if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 };
+            let omt = 1.0 - e;
+            let fx = omt * omt * sx as f32 + 2.0 * omt * e * cx + e * e * ex as f32;
+            let fy = omt * omt * sy as f32 + 2.0 * omt * e * cy + e * e * ey as f32;
+            let scale = if t < 0.15 {
+                0.7 + 0.35 * (t / 0.15)
+            } else {
+                1.05 - 0.52 * ((t - 0.15) / 0.85)
+            };
+            let alpha = if t > 0.78 {
+                (1.0 - (t - 0.78) / 0.22).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            draw_frame(pixels, scale, alpha);
+            let dst = POINT {
+                x: fx.round() as i32 - SZ / 2,
+                y: fy.round() as i32 - SZ / 2,
+            };
+            let src = POINT { x: 0, y: 0 };
+            let sz = SIZE { cx: SZ, cy: SZ };
+            let bf = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            UpdateLayeredWindow(hwnd, screen_dc, &dst, &sz, mem_dc, &src, 0, &bf, ULW_ALPHA);
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        SelectObject(mem_dc, old);
+        DeleteObject(hbmp as _);
+        DeleteDC(mem_dc);
+        ReleaseDC(null_mut(), screen_dc);
+        DestroyWindow(hwnd);
+    });
 }
