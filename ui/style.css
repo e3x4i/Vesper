@@ -343,7 +343,10 @@ body.zen-mode #ztopNav button,body.zen-mode #ztopRight button{width:30px;height:
 body.zen-mode #ztopNav button:hover,body.zen-mode #ztopRight button:hover{color:var(--text)}
 body.zen-mode #ztopNav button svg,body.zen-mode #ztopRight button svg,body.zen-mode #zfoot button svg,body.zen-mode #znew button svg,body.zen-mode #ztopUrl #pill button svg{width:15px;height:15px;display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 body.zen-mode #zdragL{display:block;flex:0.6 1 16px;min-width:12px;height:100%}
-body.zen-mode #ztopUrl{display:flex;align-items:center;flex:2 1 440px;max-width:620px;min-width:200px}
+body.zen-mode header{position:relative}
+body.zen-mode #ztopUrl{display:flex;align-items:center;position:absolute;inset:0;margin:auto;width:min(620px,100% - 520px);height:30px}
+body.zen-mode header:has(#incog:not([hidden])) #ztopUrl{width:min(620px,100% - 680px)}
+@media(max-width:900px){body.zen-mode header:has(#incog:not([hidden])) #verpill{display:none}body.zen-mode header:has(#incog:not([hidden])) #ztopUrl{width:calc(100% - 560px)}}
 body.zen-mode #ztopUrl #pill{margin:0;width:100%;height:30px;border-radius:9px;background:color-mix(in srgb,var(--bg) 82%,var(--tile));border:1px solid color-mix(in srgb,var(--line),transparent 30%);padding:0 2px 0 0;font-size:13px}
 body.zen-mode #ztopUrl #pill:focus-within{border-color:var(--accent);background:var(--bg)}
 body.zen-mode #ztopUrl #pill i{width:30px;flex:none}

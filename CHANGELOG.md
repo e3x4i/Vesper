@@ -2,6 +2,7 @@
 
 ## [0.6.5] - Unreleased
 
+- Center the Zen address bar on the full window in both sidebar modes.
 - Verify with Windows Hello before filling a saved login on a matching HTTPS page. Choose from a native account menu when multiple logins match.
 
 ## [0.6.4] - 2026-12-31
