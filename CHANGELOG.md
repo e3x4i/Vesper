@@ -1,12 +1,20 @@
 # Vesper changelog
 
-## [0.6.5] - Unreleased
+## [0.6.5] - 2027-01-01
 
-- Embed the Vesper icon in the Windows launcher and use it for the main window and tray.
+### What's new
 
-- Center the Zen address bar on the full window in both sidebar modes.
-- Replace the Windows login menu with a compact saved-account list and suppress form history suggestions on login fields.
-- Click a login field and select a saved username before Windows Hello verification. Retry the same account on the same HTTPS origin and tab for 20 seconds without another prompt.
+- **Saved logins right below the field.** Click a username or password field on a matching HTTPS sign-in page. Vesper lists your saved usernames, even if there is only one. Choose an account with the mouse or arrow keys and Enter, then confirm with Windows Hello to fill both fields. Passwords stay hidden in the list.
+- **20-second retry window.** If a site clears the form, select the same account again in the same tab and on the same site without another prompt. The timer starts after successful verification. Retrying does not extend it.
+- **Flexible account list.** Each login gets its own row. The menu grows to fit the available space and can open above the field when there is more room there.
+
+### Fixes
+
+- **Overlapping suggestions.** Vesper suppresses Chromium form-history suggestions on recognized login fields, so previously typed usernames no longer compete with saved accounts.
+- **Unnecessary scrolling.** Removed the scrollbar that appeared even for a single login and the six-row height limit. Longer lists remain accessible by wheel or keyboard.
+- **Site matching.** Newly saved and imported logins retain the full hostname and non-default port. Autofill checks the HTTPS origin and skips hidden fields, registration forms marked with `new-password` and forms that submit to another origin.
+- **Zen Sidebar alignment.** The address bar now stays centered across the entire window in both expanded and compact modes.
+- **Windows icon.** The launcher now embeds the Vesper logo, so Windows can display it in File Explorer, on the taskbar and in the system tray.
 
 ## [0.6.4] - 2026-12-31
 

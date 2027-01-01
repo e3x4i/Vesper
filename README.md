@@ -1,20 +1,20 @@
-# Vesper 0.6.4 · Native CEF
+# Vesper 0.6.5 · Native CEF
 
 Vesper is a lightweight Windows x64 browser built with Rust and Chromium Embedded Framework (CEF). The 2.7 MiB online installer downloads Chromium 158 (verified via embedded SHA-256) with the Windows process sandbox enabled — no Microsoft Edge WebView2 dependency. The interface is in English.
 
-**[Website (e3x4i.cc/vesper)](https://e3x4i.cc/vesper)** · **[Download Vesper 0.6.4](https://github.com/e3x4i/Vesper/releases/tag/v0.6.4)** · [All Releases](https://github.com/e3x4i/Vesper/releases) · [Changelog](CHANGELOG.md) · [Benchmarks](COMPARISON.md) · [MIT License](LICENSE)
+**[Website (e3x4i.cc/vesper)](https://e3x4i.cc/vesper)** · **[Download Vesper 0.6.5](https://github.com/e3x4i/Vesper/releases/tag/v0.6.5)** · [All Releases](https://github.com/e3x4i/Vesper/releases) · [Changelog](CHANGELOG.md) · [Benchmarks](COMPARISON.md) · [MIT License](LICENSE)
 
 ![Vesper home page with the Mist scene](docs/images/home-063.png)
 
-## New in 0.6.4
+## New in 0.6.5
 
-- Open **Settings → Appearance → Navigation layout** to try **Zen Sidebar**. Press **Ctrl+Alt+S** for compact mode. Right-click a tab to add a site to Essentials.
-- Search Settings for **Toolbar icons**, **Clock position** or a specific keyboard shortcut. Edit matching controls directly. Settings now opens over a lightly blurred live page.
-- Rebind keys in **Settings → Shortcuts**, import a CSV into the unlocked password vault and manage active transfers from the Downloads panel.
+- Click a username or password field on a matching HTTPS login page. Pick a saved username, then confirm with Windows Hello to fill both fields. Use the arrow keys and Enter to choose an account, or Esc to close the list.
+- Retry the same account in the same tab on the same HTTPS origin within 20 seconds of verification without another prompt.
+- The Zen address bar stays centered across the full window with either sidebar width. The Windows launcher now includes the Vesper icon.
 
 ## Start Vesper
 
-Run **Vesper-Setup-0.6.4.exe** (`2.68 MiB`). The native Win32 online installer downloads `Vesper-0.6.4-win64.zip` over HTTPS, verifies its SHA-256 checksum, and supports **Install**, **Update** (automatically detecting existing installations while preserving your profile), **Repair**, and **Uninstall**, with custom folder selection (**Change**). An offline/portable zip is also attached to every release.
+Run **Vesper-Setup-0.6.5.exe**. The native Win32 online installer downloads `Vesper-0.6.5-win64.zip` over HTTPS, verifies its SHA-256 checksum, and supports **Install**, **Update** (automatically detecting existing installations while preserving your profile), **Repair**, and **Uninstall**, with custom folder selection (**Change**). An offline/portable zip is also attached to every release.
 
 Click **+** to open a new tab or drag tabs left/right to reorder them. Both the top address bar and start-page search show recent searches and visited sites with translucent inline autocomplete (**Tab** / **→** to complete, **↓** / **↑** to pick). Right-click a shortcut to edit it or middle-click to open it in a new tab.
 
@@ -94,4 +94,4 @@ Use Windows x64, Rust stable (MSVC), Visual Studio C++ Build Tools with the Wind
 .\build.ps1 -Bench -Runs smoke,saver,saver50
 ```
 
-The browser runs from `.stage\VesperCEF.exe`. The installer is written to `dist\Vesper-Setup-0.6.4.exe`. See [the benchmark report](COMPARISON.md) for measured RAM results.
+The browser runs from `.stage\VesperCEF.exe`. The installer is written to `dist\Vesper-Setup-0.6.5.exe`. See [the benchmark report](COMPARISON.md) for measured RAM results.

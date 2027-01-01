@@ -1362,12 +1362,18 @@ impl App {
         let mut rc = RECT::default();
         GetClientRect(self.ui.h, &mut rc);
         let w = scale(264).min(rc.right);
-        let h = scale(8 + 38 * accounts.len().min(6) as i32);
-        let bottom = self.top_h() + scale(y.clamp(0, 32000));
+        // Prefer the space below the field. Flip above if that fits more rows.
+        let below_y = self.top_h() + scale(y.clamp(0, 32000) + 4);
+        let below = (rc.bottom - below_y).max(0);
+        let above = (self.top_h() + scale(top.clamp(0, 32000)) - scale(4)).clamp(0, rc.bottom);
+        let wanted = scale(8 + 38 * accounts.len() as i32);
+        let flip = wanted > below && above > below;
+        let available = if flip { above } else { below };
+        let rows = ((available * 96 / dpi - 8) / 38).max(1);
+        let h = wanted.min(scale(8 + 38 * rows)).min(rc.bottom);
         let mut pt = POINT {
             x: (self.left_w() + self.page_pad() + scale(x.clamp(0, 32000))).clamp(0, rc.right - w),
-            y: if bottom + h + scale(4) <= rc.bottom { bottom + scale(4) }
-               else { (self.top_h() + scale(top.clamp(0, 32000)) - h - scale(4)).max(0) },
+            y: (if flip { above - h } else { below_y }).clamp(0, rc.bottom - h),
         };
         windows_sys::Win32::Graphics::Gdi::ClientToScreen(self.ui.h, &mut pt);
         let names: Vec<_> = accounts.iter().map(|(_,name)| name.as_str()).collect();
