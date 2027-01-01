@@ -1,5 +1,9 @@
 # Vesper changelog
 
+## [0.6.5] - Unreleased
+
+- Verify with Windows Hello before filling a saved login on a matching HTTPS page. Choose from a native account menu when multiple logins match.
+
 ## [0.6.4] - 2026-12-31
 
 ### What's new

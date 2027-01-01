@@ -52,6 +52,28 @@ fn fill_origin(site: &str, current: &str) -> Option<String> {
     Some(page.origin().ascii_serialization())
 }
 
+const LOGIN_SCRIPT: &str = include_str!("../ui/login.js");
+
+fn login_site(u: &url::Url) -> Option<String> {
+    if !cef::is_site(u.as_str()) { return None; }
+    let origin = u.origin().ascii_serialization();
+    Some(origin.strip_prefix("https://").unwrap_or(&origin).to_owned())
+}
+
+fn login_origin(site: &str, current: &str) -> Option<String> {
+    let page = url::Url::parse(current).ok()?;
+    let site = if site.contains("://") { site.to_string() } else { format!("https://{site}") };
+    let saved = url::Url::parse(&site).ok()?;
+    if page.scheme() != "https" || page.host_str().is_none() || page.origin() != saved.origin()
+        || !page.username().is_empty() || page.password().is_some() { return None; }
+    Some(page.origin().ascii_serialization())
+}
+
+fn login_accounts(vault: &[profile::VaultEntry], url: &str) -> Vec<(u64,String)> {
+    vault.iter().filter(|e| !e.password.is_empty() && login_origin(&e.site,url).is_some())
+        .map(|e| (e.id,e.username.clone())).collect()
+}
+
 const SHELL_URL: &str = "https://vesper.internal/index.html";
 const POPUP_URL: &str = "https://vesper.internal/index.html?popup=1";
 const POPUP_ID: u64 = u64::MAX - 1;
@@ -462,6 +484,7 @@ struct Tab {
     scroll: Option<(String, [i32; 2])>,
     probe_nonce: Option<u64>,
     probing: Option<Instant>,
+    login_prompted: bool,
     cred_nonce: u64,
     last: Instant,
 }
@@ -487,6 +510,7 @@ impl Tab {
             scroll: None,
             probe_nonce: None,
             probing: None,
+            login_prompted: false,
             cred_nonce: 0,
             last: Instant::now(),
         }
@@ -518,6 +542,7 @@ struct App {
     root: PathBuf,
     p: Profile,
     vault: Vec<profile::VaultEntry>,
+    last_login: Option<Instant>,
     vault_unlocked: bool,
     writer: Option<Writer>,
     tabs: Vec<Tab>,
@@ -1298,6 +1323,61 @@ impl App {
         }
     }
 
+    unsafe fn login_request(&mut self, i: usize, msg: &str) {
+        let tab = &self.tabs[i];
+        if self.incognito || i != self.at || !tab.live || tab.loading || tab.cred_nonce == 0
+            || !self.panel.is_empty() || !self.popup_kind.is_empty() || self.popup_modal_lock
+            || GetForegroundWindow() != self.ui.h { return; }
+        let nonce = tab.cred_nonce;
+        let Some(data) = msg.strip_prefix(&format!("__VSP_LOGIN_{nonce}:")) else { return };
+        let Ok((x,y,clicked)) = serde_json::from_str::<(i32,i32,bool)>(data) else { return };
+        if (!clicked && tab.login_prompted) || self.last_login.is_some_and(|t| t.elapsed() < Duration::from_millis(800)) { return; }
+        let url = tab.url.clone();
+        let id = tab.id;
+        let accounts = login_accounts(&self.vault, &url);
+        if accounts.is_empty() { return; }
+        self.tabs[i].login_prompted = true;
+        self.popup_modal_lock = true;
+        let verified = security::verify_windows_hello(self.ui.h);
+        self.popup_modal_lock = false;
+        self.last_login = Some(Instant::now());
+        let current = |app: &Self| app.tabs.get(app.at).is_some_and(|t| t.id == id && t.live && !t.loading && t.url == url && t.cred_nonce == nonce)
+            && !app.closing && app.popup_kind.is_empty() && app.panel.is_empty();
+        if !verified || !current(self) { return; }
+        let selected = accounts.len() > 1;
+        let index = if selected {
+            let menu = CreatePopupMenu();
+            if menu.is_null() { return; }
+            let heading = format!("Vesper · {}", url::Url::parse(&url).unwrap().host_str().unwrap_or_default());
+            AppendMenuW(menu, MF_GRAYED, 0, native::wide(&heading).as_ptr());
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            for (j,(_,user)) in accounts.iter().enumerate() {
+                let label = user.chars().filter(|c| !c.is_control()).take(96).collect::<String>().replace('&',"&&");
+                let label = if label.trim().is_empty() { format!("Account {}", j+1) } else { label };
+                AppendMenuW(menu, MF_STRING, j+1, native::wide(&label).as_ptr());
+            }
+            let dpi = native::dpi(self.ui.h);
+            let mut rc = RECT::default();
+            GetClientRect(self.ui.h,&mut rc);
+            let mut pt = POINT {
+                x: (self.left_w()+self.page_pad()+x.clamp(0,32000)*dpi/96).min(rc.right),
+                y: (self.top_h()+y.clamp(0,32000)*dpi/96).min(rc.bottom)
+            };
+            windows_sys::Win32::Graphics::Gdi::ClientToScreen(self.ui.h,&mut pt);
+            let choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, self.ui.h, null());
+            DestroyMenu(menu);
+            if choice <= 0 { return; }
+            choice as usize - 1
+        } else { 0 };
+        if !current(self) { return; }
+        let Some((eid,user)) = accounts.get(index) else { return };
+        let Some(e) = self.vault.iter().find(|e| e.id == *eid && &e.username == user) else { return };
+        let Some(origin) = login_origin(&e.site,&url) else { return };
+        let payload=json!({"username":user,"password":e.password,"selected":selected});
+        let js=cef::cstr(&format!("{}({},{nonce},{payload});", LOGIN_SCRIPT,json!(origin)));
+        cef::vesper_cef_exec_js(id,js.as_ptr());
+    }
+
     unsafe fn inject_cred_watcher(&mut self, i: usize) {
         if self.incognito || !self.tabs[i].live {
             return;
@@ -1315,6 +1395,11 @@ impl App {
         );
         let c = cef::cstr(&js);
         cef::vesper_cef_exec_js(self.tabs[i].id, c.as_ptr());
+        self.tabs[i].login_prompted = false;
+        if self.vault.iter().any(|e| login_origin(&e.site,u.as_str()).is_some()) {
+            let code = cef::cstr(&format!("{}({},{nonce});", LOGIN_SCRIPT,json!(u.origin().ascii_serialization())));
+            cef::vesper_cef_exec_js(self.tabs[i].id,code.as_ptr());
+        }
     }
 
     unsafe fn handle_cred_capture(&mut self, i: usize, msg: &str) {
@@ -1336,8 +1421,7 @@ impl App {
         let Ok(u) = url::Url::parse(&self.tabs[i].url) else {
             return;
         };
-        let Some(raw_host) = u.host_str() else { return };
-        let site = raw_host.trim_start_matches("www.").to_ascii_lowercase();
+        let Some(site) = login_site(&u) else { return };
         if site.is_empty() {
             return;
         }
@@ -1909,7 +1993,7 @@ impl App {
                             }
                             let site = url::Url::parse(raw_u)
                                 .ok()
-                                .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_ascii_lowercase()))
+                                .and_then(|u| login_site(&u))
                                 .unwrap_or_else(|| raw_u.chars().take(256).collect());
                             if saver::host(&site).is_none() {
                                 continue;
@@ -2630,7 +2714,9 @@ impl App {
                             }
                         }
                         12 => {
-                            if text.starts_with("__VSP_AUD_") {
+                            if text.starts_with("__VSP_LOGIN_") {
+                                self.login_request(i,&text);
+                            } else if text.starts_with("__VSP_AUD_") {
                                 let pfx = format!("__VSP_AUD_{}:", self.tabs[i].cred_nonce);
                                 if let Some(v) = text.strip_prefix(&pfx) {
                                     let on = v == "1";
@@ -3082,6 +3168,7 @@ pub extern "C" fn RunWinMain(
             root: root.clone(),
             p,
             vault,
+            last_login: None,
             vault_unlocked: false,
             writer: if incognito { None } else { writer },
             tabs,

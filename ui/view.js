@@ -716,7 +716,7 @@ function renderOptions(category,box,indexing=false){
         `<div class="vault-pass-row"><input id="vPass" type="password" autocomplete="new-password" placeholder="Password"><button class="option" type="button" id="vGen" style="flex:none;padding:0 12px">Generate</button></div>`+
         `<div class="vault-form-act"><button class="option" type="button" id="vCancel" style="flex:none">Cancel</button><button class="primary" type="button" id="vSave" style="flex:none">Save</button></div>`+
         `</div>`:'';
-      const curHost=(()=>{try{return state.url?new URL(state.url).hostname.replace(/^www\./,''):''}catch{return ''}})();
+      const curHost=(()=>{try{return state.url?new URL(state.url).host:''}catch{return ''}})();
       const listHtml=rows.length?rows.map(it=>{
         const shown=vaultShown.has(it.id);
         const fillBtn=state.url?.startsWith('https://')&&hostOf(state.url)===hostOf(it.site.includes('://')?it.site:'https://'+it.site)?`<button data-vact="fill" data-vid="${it.id}" style="background:var(--accent);color:var(--ink);font-weight:600">Fill</button>`:'';

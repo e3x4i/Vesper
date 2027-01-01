@@ -220,3 +220,21 @@ fn vault_fill_requires_matching_https_site() {
     assert_eq!(crate::fill_origin("example.org", "https://example.org/login").as_deref(), Some("https://example.org"));
     assert!(crate::fill_origin("example.org", "https://www.example.org").is_some());
 }
+
+#[test]
+fn login_accounts_are_origin_scoped() {
+    let page=url::Url::parse("https://www.example.org:8443/login").unwrap();
+    let site=crate::login_site(&page).unwrap();
+    assert_eq!(site,"www.example.org:8443");
+    assert!(crate::login_origin(&site,page.as_str()).is_some());
+    assert!(crate::login_origin(&site,"https://example.org").is_none());
+    let mut vault=Vec::new();
+    for (id,site) in [(1,"example.org"),(2,"https://example.org/login"),(3,"other.org")] {
+        vault.push(crate::profile::VaultEntry{id,site:site.into(),username:format!("user{id}"),password:"test".into(),..Default::default()});
+    }
+    assert_eq!(crate::login_accounts(&vault,"https://example.org/path").len(),2);
+    assert_eq!(crate::login_accounts(&vault,"https://other.org"),vec![(3,"user3".into())]);
+    for url in ["http://example.org","https://example.org:444","https://evil.example.org","https://example.org.evil.org","https://example.org@evil.org"] {
+        assert!(crate::login_accounts(&vault,url).is_empty());
+    }
+}
