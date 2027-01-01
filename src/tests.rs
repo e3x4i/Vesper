@@ -238,3 +238,16 @@ fn login_accounts_are_origin_scoped() {
         assert!(crate::login_accounts(&vault,url).is_empty());
     }
 }
+
+#[test]
+fn login_grant_is_scoped_and_expires() {
+    use std::time::{Duration, Instant};
+    let now = Instant::now();
+    let site = "https://example.org";
+    let grant = crate::LoginGrant { tab: 3, entry: 7, origin: site.into(), verified: now };
+    assert!(grant.permits(3, 7, site, now + Duration::from_millis(19999)));
+    assert!(!grant.permits(3, 7, site, now + Duration::from_secs(20)));
+    assert!(!grant.permits(4, 7, site, now));
+    assert!(!grant.permits(3, 8, site, now));
+    assert!(!grant.permits(3, 7, "https://other.org", now));
+}

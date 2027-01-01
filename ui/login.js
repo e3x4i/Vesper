@@ -24,38 +24,29 @@
    const state=window[key];
    if(!state||state.nonce!==nonce)return;
    const pair=fields(state.p);
-   if(!pair||pair.u!==state.u||pair.p.value||pair.u.value!==state.before)return;
+   if(!pair||pair.u!==state.u||(pair.p.value&&!state.filled.has(pair.p))||pair.u.value!==state.before)return;
    const {u,p}=pair;
    const set=(el,value)=>{
      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value);
      for(const name of ['input','change'])el.dispatchEvent(new Event(name,{bubbles:true}));
    };
-   if(!credentials.selected&&u.value&&u.value!==credentials.username)return;
    set(u,credentials.username);
-   if(fields(p)?.u===u&&u.value===credentials.username&&!p.value)set(p,credentials.password);
+   if(fields(p)?.u===u&&u.value===credentials.username&&(!p.value||state.filled.has(p))){
+     set(p,credentials.password);
+     state.filled.add(p);
+   }
    return;
  }
  window[key]?.stop?.();
  const controller=new AbortController(),signal=controller.signal;
- let requested=false,timer;
- const state=window[key]={nonce,stop(){controller.abort();clearTimeout(timer);observer.disconnect()}};
- function request(target){
-   if(!target&&requested)return;
-   const pair=fields(target);
-   if(!pair||pair.p.value||(!target&&pair.u.value&&document.activeElement===pair.u))return;
-   requested=true;
-   observer.disconnect();
+ const state=window[key]={nonce,filled:new WeakSet(),stop(){controller.abort()}};
+ document.addEventListener('input',e=>state.filled.delete(e.target),{capture:true,signal});
+ document.addEventListener('click',e=>{
+   if(!e.isTrusted||!(e.target instanceof HTMLInputElement))return;
+   const pair=fields(e.target);
+   if(!pair||(pair.p.value&&!state.filled.has(pair.p)))return;
    Object.assign(state,pair,{before:pair.u.value});
-   const r=(target||pair.u).getBoundingClientRect();
-   console.debug('__VSP_LOGIN_'+nonce+':'+JSON.stringify([Math.round(r.left),Math.round(r.bottom),!!target]));
- }
- const observer=new MutationObserver(()=>{
-   if(!timer)timer=setTimeout(()=>{timer=0;request()},180);
- });
- observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['type','hidden']});
- setTimeout(()=>observer.disconnect(),30000);
- document.addEventListener('click',e=>{if(e.isTrusted&&e.target instanceof HTMLInputElement)request(e.target)},{capture:true,signal});
- document.addEventListener('visibilitychange',()=>{if(!document.hidden)request()},{signal});
- window.addEventListener('focus',()=>request(),{signal});
- request();
+   const r=e.target.getBoundingClientRect();
+   console.debug('__VSP_LOGIN_'+nonce+':'+JSON.stringify([Math.round(r.left),Math.round(r.bottom),true]));
+ },{capture:true,signal});
 })

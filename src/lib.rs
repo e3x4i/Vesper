@@ -484,7 +484,6 @@ struct Tab {
     scroll: Option<(String, [i32; 2])>,
     probe_nonce: Option<u64>,
     probing: Option<Instant>,
-    login_prompted: bool,
     cred_nonce: u64,
     last: Instant,
 }
@@ -510,7 +509,6 @@ impl Tab {
             scroll: None,
             probe_nonce: None,
             probing: None,
-            login_prompted: false,
             cred_nonce: 0,
             last: Instant::now(),
         }
@@ -528,6 +526,20 @@ struct DownloadRec {
     path: String,
 }
 
+struct LoginGrant {
+    tab: u64,
+    entry: u64,
+    origin: String,
+    verified: Instant,
+}
+
+impl LoginGrant {
+    fn permits(&self, tab: u64, entry: u64, origin: &str, now: Instant) -> bool {
+        self.tab == tab && self.entry == entry && self.origin == origin
+            && now.duration_since(self.verified) < Duration::from_secs(20)
+    }
+}
+
 struct App {
     ui: Window,
     popup: native::PopupWin,
@@ -542,7 +554,7 @@ struct App {
     root: PathBuf,
     p: Profile,
     vault: Vec<profile::VaultEntry>,
-    last_login: Option<Instant>,
+    login_grant: Option<LoginGrant>,
     vault_unlocked: bool,
     writer: Option<Writer>,
     tabs: Vec<Tab>,
@@ -1331,21 +1343,14 @@ impl App {
         let nonce = tab.cred_nonce;
         let Some(data) = msg.strip_prefix(&format!("__VSP_LOGIN_{nonce}:")) else { return };
         let Ok((x,y,clicked)) = serde_json::from_str::<(i32,i32,bool)>(data) else { return };
-        if (!clicked && tab.login_prompted) || self.last_login.is_some_and(|t| t.elapsed() < Duration::from_millis(800)) { return; }
+        if !clicked { return; }
         let url = tab.url.clone();
         let id = tab.id;
         let accounts = login_accounts(&self.vault, &url);
         if accounts.is_empty() { return; }
-        self.tabs[i].login_prompted = true;
-        self.popup_modal_lock = true;
-        let verified = security::verify_windows_hello(self.ui.h);
-        self.popup_modal_lock = false;
-        self.last_login = Some(Instant::now());
         let current = |app: &Self| app.tabs.get(app.at).is_some_and(|t| t.id == id && t.live && !t.loading && t.url == url && t.cred_nonce == nonce)
             && !app.closing && app.popup_kind.is_empty() && app.panel.is_empty();
-        if !verified || !current(self) { return; }
-        let selected = accounts.len() > 1;
-        let index = if selected {
+        let index = {
             let menu = CreatePopupMenu();
             if menu.is_null() { return; }
             let heading = format!("Vesper · {}", url::Url::parse(&url).unwrap().host_str().unwrap_or_default());
@@ -1368,12 +1373,24 @@ impl App {
             DestroyMenu(menu);
             if choice <= 0 { return; }
             choice as usize - 1
-        } else { 0 };
+        };
         if !current(self) { return; }
         let Some((eid,user)) = accounts.get(index) else { return };
         let Some(e) = self.vault.iter().find(|e| e.id == *eid && &e.username == user) else { return };
         let Some(origin) = login_origin(&e.site,&url) else { return };
-        let payload=json!({"username":user,"password":e.password,"selected":selected});
+        if !self.login_grant.as_ref().is_some_and(|g| g.permits(id, *eid, &origin, Instant::now())) {
+            self.login_grant = None;
+            self.popup_modal_lock = true;
+            let verified = security::verify_windows_hello(self.ui.h);
+            self.popup_modal_lock = false;
+            if !verified || !current(self) { return; }
+            // A failed page-side fill can be retried without another prompt.
+            // Reuse never extends the original deadline.
+            self.login_grant = Some(LoginGrant {
+                tab: id, entry: *eid, origin: origin.clone(), verified: Instant::now(),
+            });
+        }
+        let payload=json!({"username":user,"password":e.password});
         let js=cef::cstr(&format!("{}({},{nonce},{payload});", LOGIN_SCRIPT,json!(origin)));
         cef::vesper_cef_exec_js(id,js.as_ptr());
     }
@@ -1395,7 +1412,6 @@ impl App {
         );
         let c = cef::cstr(&js);
         cef::vesper_cef_exec_js(self.tabs[i].id, c.as_ptr());
-        self.tabs[i].login_prompted = false;
         if self.vault.iter().any(|e| login_origin(&e.site,u.as_str()).is_some()) {
             let code = cef::cstr(&format!("{}({},{nonce});", LOGIN_SCRIPT,json!(u.origin().ascii_serialization())));
             cef::vesper_cef_exec_js(self.tabs[i].id,code.as_ptr());
@@ -1879,6 +1895,7 @@ impl App {
                 }
             }
             "vault_lock" => {
+                self.login_grant = None;
                 self.vault_unlocked = false;
                 self.send_vault(false);
             }
@@ -1929,6 +1946,7 @@ impl App {
                         updated: now,
                     });
                 }
+                self.login_grant = None;
                 let _ = profile::save_vault(&self.root, &self.vault);
                 self.send_vault(false);
             }
@@ -1938,6 +1956,7 @@ impl App {
                     return;
                 }
                 self.vault.retain(|e| e.id != id);
+                self.login_grant = None;
                 let _ = profile::save_vault(&self.root, &self.vault);
                 self.send_vault(false);
             }
@@ -2005,6 +2024,7 @@ impl App {
                             }
                         }
                         if added > 0 {
+                            self.login_grant = None;
                             let _ = profile::save_vault(&self.root, &self.vault);
                         }
                     }
@@ -2067,6 +2087,7 @@ impl App {
                             updated: now,
                         });
                     }
+                    self.login_grant = None;
                     let _ = profile::save_vault(&self.root, &self.vault);
                     if self.vault_unlocked {
                         self.send_vault(false);
@@ -2666,6 +2687,10 @@ impl App {
                         }
                         4 => {
                             if cef::is_site(&text) {
+                                if self.login_grant.as_ref().is_some_and(|g| g.tab == tab_id &&
+                                    url::Url::parse(&text).map_or(true, |u| u.origin().ascii_serialization() != g.origin)) {
+                                    self.login_grant = None;
+                                }
                                 self.tabs[i].url = text.clone();
                                 if !self.p.prefs.memory_history {
                                     let title = if self.tabs[i].title.is_empty() {
@@ -3168,7 +3193,7 @@ pub extern "C" fn RunWinMain(
             root: root.clone(),
             p,
             vault,
-            last_login: None,
+            login_grant: None,
             vault_unlocked: false,
             writer: if incognito { None } else { writer },
             tabs,

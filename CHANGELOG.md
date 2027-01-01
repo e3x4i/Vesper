@@ -3,7 +3,7 @@
 ## [0.6.5] - Unreleased
 
 - Center the Zen address bar on the full window in both sidebar modes.
-- Verify with Windows Hello before filling a saved login on a matching HTTPS page. Choose from a native account menu when multiple logins match.
+- Click a login field and select a saved username before Windows Hello verification. Retry the same account on the same HTTPS origin and tab for 20 seconds without another prompt.
 
 ## [0.6.4] - 2026-12-31
 
