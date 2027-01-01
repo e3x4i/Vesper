@@ -24,7 +24,11 @@ $stage="$PWD\.stage"
 New-Item -ItemType Directory -Force -Path "$stage\images",.build | Out-Null
 $bootstrap="$PWD\.build\cef_bootstrap\bootstrap.exe"
 if(!(Test-Path $bootstrap)){throw "Missing $bootstrap (CEF sandbox bootstrap)"}
-Copy-Item $bootstrap "$stage\VesperCEF.exe" -Force
+if(!('VesperIcon' -as [type])){Add-Type -Path "$PWD\tests\VesperIcon.cs"}
+$launcher="$PWD\.build\VesperLauncher.exe"
+Copy-Item $bootstrap $launcher -Force
+[VesperIcon]::Embed($launcher,"$PWD\assets\Vesper.ico")
+Copy-Item $launcher "$stage\VesperCEF.exe" -Force
 Copy-Item target\release\vesper_cef.dll "$stage\VesperCEF.dll" -Force
 Copy-Item assets\*.png -Destination "$stage\images" -Force
 Copy-Item assets\*.jpg -Destination "$stage\images" -Force

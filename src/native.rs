@@ -325,7 +325,7 @@ impl Window {
             lpfnWndProc: Some(proc),
             hInstance: inst,
             lpszClassName: name,
-            hIcon: LoadIconW(inst, 1 as _),
+            hIcon: LoadIconW(GetModuleHandleW(null()), 1 as _),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
             hbrBackground: CreateSolidBrush(0x00241F1D),
             ..Default::default()
@@ -384,8 +384,7 @@ impl Window {
         if self.tray {
             return;
         }
-        let inst = dll_instance();
-        let icon = LoadIconW(inst, 1 as _);
+        let icon = LoadIconW(GetModuleHandleW(null()), 1 as _);
         let mut tip = [0u16; 128];
         for (i, ch) in "VESPER".encode_utf16().enumerate() {
             tip[i] = ch;
