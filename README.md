@@ -8,6 +8,8 @@ Vesper is a lightweight Windows x64 browser built with Rust and Chromium Embedde
 
 ## New in 0.6.5
 
+- The refreshed Windows build supports H.264 video and AAC audio. If you already have 0.6.5, close Vesper (including the tray icon), download the latest installer above and choose **Repair VESPER**. The version number is unchanged.
+
 - Click a username or password field on a matching HTTPS login page. Pick a saved username, then confirm with Windows Hello to fill both fields. Use the arrow keys and Enter to choose an account, or Esc to close the list.
 - Retry the same account in the same tab on the same HTTPS origin within 20 seconds of verification without another prompt.
 - The Zen address bar stays centered across the full window with either sidebar width. The Windows launcher now includes the Vesper icon.
@@ -85,8 +87,8 @@ Vesper stores its profile in `%LOCALAPPDATA%\VesperCef050` (`profile.json`, `vau
 Use Windows x64, Rust stable (MSVC), Visual Studio C++ Build Tools with the Windows SDK, and Node.js. The test observer also requires Roslyn.
 
 1. Extract the [cef.sdk 158.0.7 NuGet package](https://www.nuget.org/packages/cef.sdk/158.0.7) into `.build\cef_sdk`. Check for `CEF\include` and `CEF\x64\release\libcef.lib` inside it.
-2. Place the matching Windows x64 CEF runtime and resources in `.build\cef-runtime`. The files listed in `$nativeFiles` in [build.ps1](build.ps1), including `CEF-LICENSE.txt`, go directly in that folder. Include `locales\en-US.pak`.
-3. Place the CEF sandbox launcher in `.build\cef_bootstrap\bootstrap.exe`. Set `VESPER_CEF_RUNTIME` to the absolute path of `.build\cef-runtime` and `CARGO_HOME` to your populated offline Cargo cache. Run PowerShell from the repository root:
+2. Run `.\prepare-cef.ps1` to download and verify the pinned [anomalyco Windows x64 CEF release](https://github.com/anomalyco/cef-builds/releases/tag/158.0.7%2Bg8900448%2Bchromium-158.0.8127.108). This third-party build enables H.264 and AAC.
+3. Set CARGO_HOME to your populated offline Cargo cache and run:
 
 ```powershell
 .\build.ps1 -Check

@@ -22,7 +22,9 @@ if($LASTEXITCODE){throw 'Vesper-Rust-CEF library build failed'}
 
 $stage="$PWD\.stage"
 New-Item -ItemType Directory -Force -Path "$stage\images",.build | Out-Null
-$bootstrap="$PWD\.build\cef_bootstrap\bootstrap.exe"
+$cefDist="$PWD\.build\cef066\runtime"
+$bootstrap="$cefDist\bootstrap.exe"
+if(!(Test-Path "$cefDist\libcef.dll")){throw 'Run .\prepare-cef.ps1 first'}
 if(!(Test-Path $bootstrap)){throw "Missing $bootstrap (CEF sandbox bootstrap)"}
 if(!('VesperIcon' -as [type])){Add-Type -Path "$PWD\tests\VesperIcon.cs"}
 $launcher="$PWD\.build\VesperLauncher.exe"
@@ -38,22 +40,19 @@ node --check ui\eligible.js
 if($LASTEXITCODE){throw 'Invalid eligible script'}
 
 # Copy ONLY native CEF runtime files from Vesper-CEF\dist (no CefSharp / no .NET!)
-$cefDist=if($env:VESPER_CEF_RUNTIME){$env:VESPER_CEF_RUNTIME}else{"$PWD\..\Vesper-CEF\dist"}
-if(!(Test-Path "$cefDist\libcef.dll")){throw "Missing $cefDist\libcef.dll"}
 $nativeFiles=@(
     'libcef.dll','chrome_elf.dll','d3dcompiler_47.dll','dxcompiler.dll',
     'icudtl.dat','resources.pak','chrome_100_percent.pak','chrome_200_percent.pak',
     'v8_context_snapshot.bin','vk_swiftshader.dll','vk_swiftshader_icd.json','vulkan-1.dll',
-    'CEF-LICENSE.txt'
+    'CEF-LICENSE.txt','CREDITS.html'
 )
 foreach($f in $nativeFiles){
     $src=Join-Path $cefDist $f
     $dst=Join-Path $stage $f
-    if((Test-Path $src) -and !(Test-Path $dst)){ Copy-Item $src $dst -Force }
+    Copy-Item -LiteralPath $src -Destination $dst -Force
 }
-if(!(Test-Path "$stage\locales")){
-    Copy-Item "$cefDist\locales" "$stage\locales" -Recurse -Force
-}
+New-Item -ItemType Directory -Force "$stage\locales" | Out-Null
+Copy-Item "$cefDist\locales\en-US.pak" "$stage\locales\en-US.pak" -Force
 
 if($Setup){
     New-Item -ItemType Directory -Force -Path "$PWD\dist" | Out-Null
