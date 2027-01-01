@@ -40,6 +40,20 @@
  window[key]?.stop?.();
  const controller=new AbortController(),signal=controller.signal;
  const state=window[key]={nonce,filled:new WeakSet(),stop(){controller.abort()}};
+ // Suppress Chromium form history only on login controls, before its focus handler.
+ function quiet(target){
+   const pair=fields(target);
+   if(!pair)return;
+   for(const el of [pair.u,pair.p]){
+     if(el.autocomplete!=='off')el.autocomplete='off';
+   }
+ }
+ quiet();
+ for(const type of ['pointerdown','focusin','keydown']){
+   document.addEventListener(type,e=>{
+     if(e.target instanceof HTMLInputElement)quiet(e.target);
+   },{capture:true,signal});
+ }
  document.addEventListener('input',e=>state.filled.delete(e.target),{capture:true,signal});
  document.addEventListener('click',e=>{
    if(!e.isTrusted||!(e.target instanceof HTMLInputElement))return;
@@ -47,6 +61,6 @@
    if(!pair||(pair.p.value&&!state.filled.has(pair.p)))return;
    Object.assign(state,pair,{before:pair.u.value});
    const r=e.target.getBoundingClientRect();
-   console.debug('__VSP_LOGIN_'+nonce+':'+JSON.stringify([Math.round(r.left),Math.round(r.bottom),true]));
+   console.debug('__VSP_LOGIN_'+nonce+':'+JSON.stringify([Math.round(r.left),Math.round(r.bottom),Math.round(r.top)]));
  },{capture:true,signal});
 })

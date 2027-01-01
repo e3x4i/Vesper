@@ -1141,6 +1141,7 @@ for(const field of [addr,query]){
  };
  field.onkeydown=e=>{
    if(e.isComposing)return;
+
    if(e.key==='Tab'&&acGhost&&acGhost.length>field.value.length){
      e.preventDefault();
      field.value=acGhost;
@@ -1199,6 +1200,15 @@ function formatKeyEvent(e){
 }
 document.onkeydown=e=>{
  if(e.isComposing)return;
+ if(isPopup&&panel==='login'){
+   const rows=Array.from($('#loginPicker').children);
+   if(e.key==='Escape'){e.preventDefault();send('dismiss')}
+   else if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+     e.preventDefault();
+     rows[(rows.indexOf(document.activeElement)+(e.key==='ArrowDown'?1:-1)+rows.length)%rows.length]?.focus();
+   }
+   return;
+ }
  if(hkRecording){
    e.preventDefault();e.stopPropagation();
    const {cmd,def,el}=hkRecording;
@@ -1246,6 +1256,30 @@ api.addEventListener('message',({data:s})=>{
    document.documentElement.style.setProperty('--ink',ink);
    state.update=s.update||'';
    return;
+ }
+ if(isPopup){
+   const list=$('#loginPicker');
+   if(s.kind==='login_picker'){
+     panel='login';
+     const mask=$('#mask');
+     for(const child of mask.children)child.hidden=child!==list;
+     mask.hidden=false;
+     list.replaceChildren();
+     s.names.forEach((name,index)=>{
+       const row=document.createElement('button');
+       row.textContent=name.trim()||('Account '+(index+1));
+       row.title=row.textContent;
+       row.dir='auto';
+       row.onclick=()=>send('login_pick',s.nonce,index);
+       list.append(row);
+     });
+     list.scrollTop=0;
+     list.firstElementChild?.focus({preventScroll:true});
+     return;
+   }
+   if(!list.hidden&&['popup_clear','panel','settings_popup','tab_menu','dl_popup','lib_popup','omni_render'].includes(s.kind)){
+     list.hidden=true;list.replaceChildren();panel='';
+   }
  }
  if(s.kind==='popup_clear'&&isPopup){
    clearTimeout(filterTimer);

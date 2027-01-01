@@ -526,6 +526,13 @@ struct DownloadRec {
     path: String,
 }
 
+struct LoginPicker {
+    tab: u64,
+    nonce: u64,
+    url: String,
+    accounts: Vec<(u64, String)>,
+}
+
 struct LoginGrant {
     tab: u64,
     entry: u64,
@@ -554,6 +561,7 @@ struct App {
     root: PathBuf,
     p: Profile,
     vault: Vec<profile::VaultEntry>,
+    login_picker: Option<LoginPicker>,
     login_grant: Option<LoginGrant>,
     vault_unlocked: bool,
     writer: Option<Writer>,
@@ -641,6 +649,7 @@ impl App {
     }
 
     unsafe fn close_popup(&mut self) {
+        self.login_picker = None;
         self.leave_settings();
         if !self.popup_kind.is_empty() {
             self.popup_kind.clear();
@@ -1342,38 +1351,43 @@ impl App {
             || GetForegroundWindow() != self.ui.h { return; }
         let nonce = tab.cred_nonce;
         let Some(data) = msg.strip_prefix(&format!("__VSP_LOGIN_{nonce}:")) else { return };
-        let Ok((x,y,clicked)) = serde_json::from_str::<(i32,i32,bool)>(data) else { return };
-        if !clicked { return; }
+        let Ok((x,y,top)) = serde_json::from_str::<(i32,i32,i32)>(data) else { return };
         let url = tab.url.clone();
         let id = tab.id;
         let accounts = login_accounts(&self.vault, &url);
         if accounts.is_empty() { return; }
+        if !self.popup_ready || self.popup.h.is_null() { return; }
+        let dpi = native::dpi(self.ui.h);
+        let scale = |v: i32| (v * dpi + 48) / 96;
+        let mut rc = RECT::default();
+        GetClientRect(self.ui.h, &mut rc);
+        let w = scale(264).min(rc.right);
+        let h = scale(8 + 38 * accounts.len().min(6) as i32);
+        let bottom = self.top_h() + scale(y.clamp(0, 32000));
+        let mut pt = POINT {
+            x: (self.left_w() + self.page_pad() + scale(x.clamp(0, 32000))).clamp(0, rc.right - w),
+            y: if bottom + h + scale(4) <= rc.bottom { bottom + scale(4) }
+               else { (self.top_h() + scale(top.clamp(0, 32000)) - h - scale(4)).max(0) },
+        };
+        windows_sys::Win32::Graphics::Gdi::ClientToScreen(self.ui.h, &mut pt);
+        let names: Vec<_> = accounts.iter().map(|(_,name)| name.as_str()).collect();
+        self.popup_kind = "login".into();
+        self.popup_rect = (pt.x,pt.y,w,h);
+        self.popup_anchor_bottom = 0;
+        cef::vesper_cef_resize(POPUP_ID, 0, 0, w, h, 1);
+        self.sync_popup_theme();
+        self.post_popup(json!({"kind":"login_picker","names":names,"nonce":nonce.to_string()}));
+        self.login_picker = Some(LoginPicker {tab:id, nonce, url, accounts});
+        self.popup.show_at(pt.x,pt.y,w,h);
+        cef::vesper_cef_focus(POPUP_ID);
+    }
+
+    unsafe fn choose_login(&mut self, token: &str, index: usize) {
+        if self.popup_kind != "login" || !self.login_picker.as_ref().is_some_and(|p| p.nonce.to_string() == token) { return; }
+        let Some(LoginPicker {tab:id, nonce, url, accounts}) = self.login_picker.take() else { return };
+        self.close_popup();
         let current = |app: &Self| app.tabs.get(app.at).is_some_and(|t| t.id == id && t.live && !t.loading && t.url == url && t.cred_nonce == nonce)
             && !app.closing && app.popup_kind.is_empty() && app.panel.is_empty();
-        let index = {
-            let menu = CreatePopupMenu();
-            if menu.is_null() { return; }
-            let heading = format!("Vesper · {}", url::Url::parse(&url).unwrap().host_str().unwrap_or_default());
-            AppendMenuW(menu, MF_GRAYED, 0, native::wide(&heading).as_ptr());
-            AppendMenuW(menu, MF_SEPARATOR, 0, null());
-            for (j,(_,user)) in accounts.iter().enumerate() {
-                let label = user.chars().filter(|c| !c.is_control()).take(96).collect::<String>().replace('&',"&&");
-                let label = if label.trim().is_empty() { format!("Account {}", j+1) } else { label };
-                AppendMenuW(menu, MF_STRING, j+1, native::wide(&label).as_ptr());
-            }
-            let dpi = native::dpi(self.ui.h);
-            let mut rc = RECT::default();
-            GetClientRect(self.ui.h,&mut rc);
-            let mut pt = POINT {
-                x: (self.left_w()+self.page_pad()+x.clamp(0,32000)*dpi/96).min(rc.right),
-                y: (self.top_h()+y.clamp(0,32000)*dpi/96).min(rc.bottom)
-            };
-            windows_sys::Win32::Graphics::Gdi::ClientToScreen(self.ui.h,&mut pt);
-            let choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, self.ui.h, null());
-            DestroyMenu(menu);
-            if choice <= 0 { return; }
-            choice as usize - 1
-        };
         if !current(self) { return; }
         let Some((eid,user)) = accounts.get(index) else { return };
         let Some(e) = self.vault.iter().find(|e| e.id == *eid && &e.username == user) else { return };
@@ -1412,7 +1426,7 @@ impl App {
         );
         let c = cef::cstr(&js);
         cef::vesper_cef_exec_js(self.tabs[i].id, c.as_ptr());
-        if self.vault.iter().any(|e| login_origin(&e.site,u.as_str()).is_some()) {
+        if u.scheme() == "https" {
             let code = cef::cstr(&format!("{}({},{nonce});", LOGIN_SCRIPT,json!(u.origin().ascii_serialization())));
             cef::vesper_cef_exec_js(self.tabs[i].id,code.as_ptr());
         }
@@ -1763,6 +1777,7 @@ impl App {
         let s = v["value"].as_str().unwrap_or("");
         let id = v["id"].as_u64().unwrap_or(0);
         match action {
+            "login_pick" => self.choose_login(s, id as usize),
             "go" => self.navigate(s),
             "new" => {
                 if cef::is_site(s) {
@@ -3193,6 +3208,7 @@ pub extern "C" fn RunWinMain(
             root: root.clone(),
             p,
             vault,
+            login_picker: None,
             login_grant: None,
             vault_unlocked: false,
             writer: if incognito { None } else { writer },
